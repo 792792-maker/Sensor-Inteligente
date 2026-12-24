@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Nano33 IMU 采集器</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1c1d21; --muted: #6b6f78; --line: #e2e4e9;
+    --accent: #2563eb; --accent-text: #ffffff; --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+    --chip: #eef1f6; --rec: #dc2626;
+    --cx: #e11d48; --cy: #16a34a; --cz: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111214; --card: #1b1c20; --text: #ececf0; --muted: #9a9ea8; --line: #2c2e34;
+      --accent: #3b82f6; --chip: #26282e; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+      --cx: #fb7185; --cy: #4ade80; --cz: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 20px; margin: 6px 4px 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 11px 14px; background: var(--chip); color: var(--text); }
+  button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.big { width: 100%; padding: 16px; font-size: 18px; }
+  button.rec { background: var(--rec); color: #fff; }
+  button:disabled { opacity: .45; }
+  button.small { padding: 7px 10px; font-size: 14px; }
+  .status { font-weight: 600; }
+  .status.on { color: var(--ok); }
+  .status.off { color: var(--muted); }
+  .muted { color: var(--muted); font-size: 14px; }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .okc { color: var(--ok); }
+  canvas { width: 100%; height: 140px; display: block; margin-top: 10px; border-radius: 8px; background: var(--bg); }
+  .vals { font: 13px/1.5 ui-monospace, Menlo, monospace; margin-top: 8px; white-space: pre; overflow-x: auto; }
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .chip { padding: 10px 6px; text-align: center; border-radius: 10px; background: var(--chip); border: 2px solid transparent; }
+  .chip b { display: block; font-size: 15px; }
+  .chip span { font-size: 12px; color: var(--muted); }
+  .chip.sel { border-color: var(--accent); }
+  label.f { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+  select, input[type=text], input[type=password] { font: inherit; width: 100%; padding: 10px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .item { border-top: 1px solid var(--line); padding: 10px 0; }
+  .item:first-child { border-top: 0; }
+  .item .t { font-weight: 600; }
+  .tag { font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--chip); margin-left: 6px; font-weight: 500; }
+  .summary { font-size: 14px; line-height: 1.7; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .banner { background: #fef3c7; color: #78350f; border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 14px; }
+  #overlay { position: fixed; inset: 0; background: rgba(10,10,12,.94); color: #fff; display: none;
+    flex-direction: column; align-items: center; justify-content: center; z-index: 50; padding: 24px; text-align: center; }
+  #overlay.show { display: flex; }
+  #ovLabel { font-size: 30px; font-weight: 700; }
+  #ovState { font-size: 18px; margin-top: 6px; color: #cbd5e1; }
+  #ovBig { font-size: 84px; font-weight: 700; margin: 18px 0; font-variant-numeric: tabular-nums; }
+  #ovBar { width: 80%; height: 10px; background: #333; border-radius: 6px; overflow: hidden; }
+  #ovBar div { height: 100%; width: 0; background: #ef4444; }
+  #ovInfo { margin-top: 12px; font-size: 15px; color: #cbd5e1; }
+  #ovStop { margin-top: 36px; background: #374151; color: #fff; padding: 18px 28px; font-size: 18px; border-radius: 14px; position: relative; overflow: hidden; }
+  #ovStop i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(239,68,68,.6); }
+  #ovStop span { position: relative; }
+  #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #111827; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90%;
+    opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 60; }
+  #toast.show { opacity: .95; }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 55; padding: 16px; }
+  #modal.show { display: flex; }
+  #modal .box { background: var(--card); border-radius: 14px; padding: 14px; width: 100%; max-width: 520px; }
+  #modal textarea { width: 100%; height: 45vh; font: 12px ui-monospace, Menlo, monospace; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Nano33 IMU 采集器</h1>
+
+  <div id="noBle" class="banner" style="display:none">
+    这个浏览器不支持 Web Bluetooth。iPhone 上请用 <b>Bluefy</b> 打开本页面（Safari 和 Chrome 都不行）。
+  </div>
+
+  <!-- 连接 -->
+  <section class="card">
+    <h2>1 · 连接板子</h2>
+    <div class="row">
+      <button id="btnConnect" class="primary">连接 Nano33</button>
+      <span id="connStatus" class="status off">未连接</span>
+    </div>
+    <div class="muted" id="rateLine" style="margin-top:8px">接收速率 – · 丢包 –</div>
+    <canvas id="plot"></canvas>
+    <div class="vals" id="vals">acc (m/s²)  –
+gyr (°/s)   –</div>
+  </section>
+
+  <!-- 录制 -->
+  <section class="card">
+    <h2>2 · 录制</h2>
+    <div class="chips" id="chips"></div>
+    <label class="f" for="customLabel">或自定义标签（只用英文、数字、下划线）</label>
+    <input type="text" id="customLabel" placeholder="例如 jumping" autocapitalize="off" autocomplete="off" spellcheck="false">
+    <div class="grid2" style="margin-top:6px">
+      <div>
+        <label class="f" for="dur">时长</label>
+        <select id="dur">
+          <option value="10">10 秒</option>
+          <option value="20" selected>20 秒</option>
+          <option value="30">30 秒</option>
+          <option value="60">60 秒</option>
+          <option value="0">手动停止</option>
+        </select>
+      </div>
+      <div>
+        <label class="f" for="cd">倒计时</label>
+        <select id="cd">
+          <option value="0">不要</option>
+          <option value="3">3 秒</option>
+          <option value="5" selected>5 秒</option>
+          <option value="10">10 秒</option>
+        </select>
+      </div>
+      <div>
+        <label class="f" for="cat">数据集</label>
+        <select id="cat">
+          <option value="training" selected>训练</option>
+          <option value="testing">测试</option>
+        </select>
+      </div>
+    </div>
+    <div style="margin-top:14px">
+      <button id="btnRec" class="big rec" disabled>开始录制</button>
+    </div>
+    <div class="muted" style="margin-top:8px">倒计时结束和录制结束时会响提示音。录制时请保持屏幕常亮，Bluefy 留在前台。</div>
+  </section>
+
+  <!-- 列表 -->
+  <section class="card">
+    <h2>3 · 已录数据</h2>
+    <div class="summary" id="summary">还没有数据</div>
+    <div class="row" style="margin:10px 0 4px">
+      <button class="small primary" id="btnUpAll">上传全部未上传</button>
+      <button class="small" id="btnExpAll">导出全部 CSV</button>
+      <button class="small" id="btnClearUp">清除已上传</button>
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="card">
+    <details id="settings">
+      <summary>设置 · Edge Impulse</summary>
+      <label class="f" for="apiKey">项目 API Key（Studio → Dashboard → Keys，以 ei_ 开头）</label>
+      <div class="row">
+        <input class="grow" type="password" id="apiKey" placeholder="ei_..." autocapitalize="off" autocomplete="off" spellcheck="false">
+        <button class="small" id="btnShowKey">显示</button>
+      </div>
+      <label class="row" style="margin-top:12px; gap:10px">
+        <input type="checkbox" id="autoUp"> <span>录完自动上传</span>
+      </label>
+      <p class="muted">API Key 只保存在这台手机的浏览器里。上传用的是 Edge Impulse 的 Ingestion API，采样间隔 20 ms（50 Hz），6 个轴：accX/Y/Z（m/s²）、gyrX/Y/Z（°/s）。如果上传被浏览器拦截，用"导出 CSV"，再在 Studio 的 Data acquisition 里手动上传。</p>
+    </details>
+  </section>
+</main>
+
+<div id="overlay">
+  <div id="ovLabel">–</div>
+  <div id="ovState">准备</div>
+  <div id="ovBig">0</div>
+  <div id="ovBar"><div></div></div>
+  <div id="ovInfo"></div>
+  <button id="ovStop"><i></i><span>长按停止</span></button>
+</div>
+
+<div id="modal"><div class="box">
+  <div class="row" style="margin-bottom:8px"><b class="grow" id="modalTitle">CSV</b><button class="small" id="modalCopy">复制</button><button class="small" id="modalClose">关闭</button></div>
+  <textarea id="modalText" readonly></textarea>
+  <div class="muted" style="margin-top:6px">这个浏览器不支持直接分享文件。可以全选复制，粘贴到电脑上存成同名 .csv 文件。</div>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- 常量 ----------
+  var SERVICE_UUID = '6e5a0001-8c1f-4b6a-9d3e-2f1a7c0b5e10';
+  var IMU_CHAR_UUID = '6e5a0002-8c1f-4b6a-9d3e-2f1a7c0b5e10';
+  var HZ = 50, INTERVAL_MS = 20;
+  var G = 9.80665;
+  var MAX_GAP = 250;            // 连续丢超过 5 秒就判定为中断
+  var LIVE_N = 250;             // 图上显示最近 5 秒
+  var STORE_KEY = 'n33rec_v1', KEY_KEY = 'n33_apikey', AUTO_KEY = 'n33_autoup';
+  var SENSORS = [
+    { name: 'accX', units: 'm/s2' }, { name: 'accY', units: 'm/s2' }, { name: 'accZ', units: 'm/s2' },
+    { name: 'gyrX', units: 'dps' }, { name: 'gyrY', units: 'dps' }, { name: 'gyrZ', units: 'dps' }
+  ];
+  var LABELS = [
+    ['walking', '走路'], ['running', '跑步'], ['upstairs', '上楼'],
+    ['downstairs', '下楼'], ['sitting', '坐着'], ['standing', '站着']
+  ];
+
+  // ---------- 小工具 ----------
+  function $(id) { return document.getElementById(id); }
+  function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  var toastTimer = null;
+  function toast(msg, ms) {
+    var t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 2600);
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(ms) {
+    var d = new Date(ms);
+    return '' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+  function fmtDur(sec) { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + pad(sec % 60); }
+  function r4(x) { return Math.round(x * 10000) / 10000; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function fmtV(v) { return (v >= 0 ? ' ' : '') + v.toFixed(2); }
+  function cleanLabel(s) { return (s || '').trim().replace(/[^A-Za-z0-9_\-]/g, ''); }
+
+  // ---------- 提示音 ----------
+  var audioCtx = null;
+  function ensureAudio() {
+    try {
+      if (!audioCtx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) audioCtx = new AC(); }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+  }
+  function beep(freq, dur, when) {
+    if (!audioCtx) return;
+    try {
+      var t0 = audioCtx.currentTime + (when || 0);
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = freq; o.type = 'sine';
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+    } catch (e) { }
+  }
+
+  // ---------- 屏幕常亮（浏览器支持才生效） ----------
+  var wakeLock = null;
+  function keepAwake(on) {
+    try {
+      if (on && navigator.wakeLock && !wakeLock) {
+        navigator.wakeLock.request('screen').then(function (w) { wakeLock = w; }).catch(function () { });
+      } else if (!on && wakeLock) { wakeLock.release(); wakeLock = null; }
+    } catch (e) { }
+  }
+
+  // ---------- 状态 ----------
+  var device = null, imuChar = null, connected = false;
+  var live = [];                 // 最近 LIVE_N 个样本
+  var rxCount = 0, rxWindow = 0, lostTotal = 0, lastSeqGlobal = null;
+  var lastSample = null;
+  var rec = null;                // 当前录制
+  var recordings = [];
+  var selLabel = 'walking';
+
+  // ---------- 本地存储 ----------
+  function loadRecs() {
+    try { recordings = JSON.parse(lsGet(STORE_KEY, '[]')) || []; } catch (e) { recordings = []; }
+    recordings.forEach(function (r) { r._busy = false; });
+  }
+  function saveRecs() {
+    var data = JSON.stringify(recordings, function (k, v) { return k === '_busy' ? undefined : v; });
+    if (!lsSet(STORE_KEY, data)) {
+      toast('手机存储空间不够了：请先上传或导出，再"清除已上传"', 5000);
+    }
+  }
+
+  // ---------- BLE ----------
+  function setConnUI() {
+    var s = $('connStatus');
+    s.textContent = connected ? ('已连接 ' + (device && device.name ? device.name : '')) : '未连接';
+    s.className = 'status ' + (connected ? 'on' : 'off');
+    $('btnConnect').textContent = connected ? '断开' : '连接 Nano33';
+    $('btnRec').disabled = !connected;
+  }
+
+  function connect() {
+    if (!navigator.bluetooth) { toast('这个浏览器不支持 Web Bluetooth，请用 Bluefy 打开'); return; }
+    navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE_UUID] }] })
+      .then(function (d) {
+        device = d;
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+        return device.gatt.connect();
+      })
+      .then(function (server) { return server.getPrimaryService(SERVICE_UUID); })
+      .then(function (svc) { return svc.getCharacteristic(IMU_CHAR_UUID); })
+      .then(function (ch) {
+        imuChar = ch;
+        ch.addEventListener('characteristicvaluechanged', onNotify);
+        return ch.startNotifications();
+      })
+      .then(function () {
+        connected = true; lastSeqGlobal = null; lostTotal = 0; rxCount = 0; live = [];
+        setConnUI(); toast('已连接');
+      })
+      .catch(function (err) {
+        connected = false; setConnUI();
+        if (err && err.name === 'NotFoundError') return;   // 用户取消了选择
+        toast('连接失败：' + (err && err.message ? err.message : err), 4000);
+      });
+  }
+
+  function disconnect() {
+    try { if (device && device.gatt && device.gatt.connected) device.gatt.disconnect(); } catch (e) { }
+  }
+
+  function onDisconnected() {
+    connected = false; setConnUI();
+    if (rec) finishRecording('连接断开，录制已停止');
+    else toast('板子已断开');
+  }
+
+  function onNotify(e) {
+    var dv = e.target.value;
+    if (!dv || dv.byteLength < 14) return;
+    var seq = dv.getUint16(0, true);
+    var s = [
+      r4(dv.getInt16(2, true) / 1000 * G), r4(dv.getInt16(4, true) / 1000 * G), r4(dv.getInt16(6, true) / 1000 * G),
+      dv.getInt16(8, true) / 10, dv.getInt16(10, true) / 10, dv.getInt16(12, true) / 10
+    ];
+    handleSample(seq, s);
+  }
+
+  function handleSample(seq, s) {
+    if (lastSeqGlobal !== null) {
+      var d = (seq - lastSeqGlobal) & 0xFFFF;
+      if (d === 0) return;                              // 重复包
+      if (d > 1 && d <= 1000) lostTotal += d - 1;
+    }
+    lastSeqGlobal = seq;
+    rxCount++; rxWindow++;
+    lastSample = s;
+    live.push(s); if (live.length > LIVE_N) live.shift();
+    if (rec && rec.phase === 'rec') recAdd(seq, s);
+  }
+
+  // ---------- 录制 ----------
+  function currentLabel() {
+    var c = cleanLabel($('customLabel').value);
+    return c || selLabel;
+  }
+
+  function startRecording() {
+    if (!connected || rec) return;
+    ensureAudio();
+    keepAwake(true);
+    var label = currentLabel();
+    var dur = parseInt($('dur').value, 10);
+    var cd = parseInt($('cd').value, 10);
+    rec = {
+      label: label, category: $('cat').value, durSec: dur,
+      target: dur > 0 ? dur * HZ : 0, values: [], lost: 0, lastSeq: null,
+      phase: cd > 0 ? 'cd' : 'rec', cdLeft: cd, startedAt: 0, timer: null
+    };
+    $('ovLabel').textContent = label;
+    $('overlay').classList.add('show');
+    if (cd > 0) {
+      $('ovState').textContent = '准备，倒计时结束后开始';
+      $('ovBig').textContent = cd;
+      $('ovInfo').textContent = '';
+      $('ovBar').firstElementChild.style.width = '0%';
+      beep(660, 0.08);
+      rec.timer = setInterval(function () {
+        if (!rec) return;
+        rec.cdLeft--;
+        if (rec.cdLeft > 0) { $('ovBig').textContent = rec.cdLeft; beep(660, 0.08); }
+        else { clearInterval(rec.timer); rec.timer = null; beginRec(); }
+      }, 1000);
+    } else {
+      beginRec();
+    }
+  }
+
+  function beginRec() {
+    rec.phase = 'rec';
+    rec.startedAt = Date.now();
+    $('ovState').textContent = rec.target ? '录制中' : '录制中（手动停止）';
+    beep(1046, 0.35);
+    updateOverlay();
+  }
+
+  function recAdd(seq, s) {
+    if (rec.lastSeq === null) { rec.values.push(s); rec.lastSeq = seq; return; }
+    var d = (seq - rec.lastSeq) & 0xFFFF;
+    if (d === 0) return;
+    if (d > MAX_GAP) { rec.lastSeq = seq; finishRecording('数据中断超过 5 秒，录制已停止'); return; }
+    if (d > 1) {
+      // 丢包：在前后两个样本之间线性插值，保证时间轴连续
+      var prev = rec.values[rec.values.length - 1];
+      for (var k = 1; k < d; k++) {
+        var t = k / d, v = [];
+        for (var i = 0; i < 6; i++) v.push(r4(prev[i] + (s[i] - prev[i]) * t));
+        rec.values.push(v);
+        if (rec.target && rec.values.length >= rec.target) break;
+      }
+      rec.lost += d - 1;
+    }
+    if (!rec.target || rec.values.length < rec.target) rec.values.push(s);
+    rec.lastSeq = seq;
+    if (rec.target && rec.values.length >= rec.target) finishRecording();
+  }
+
+  function updateOverlay() {
+    if (!rec) return;
+    if (rec.phase === 'rec') {
+      var sec = rec.values.length / HZ;
+      $('ovBig').textContent = sec.toFixed(1);
+      var pct = rec.target ? Math.min(100, rec.values.length / rec.target * 100) : 0;
+      $('ovBar').firstElementChild.style.width = pct + '%';
+      var lostPct = rec.values.length ? rec.lost / rec.values.length * 100 : 0;
+      $('ovInfo').textContent = (rec.target ? ('目标 ' + rec.durSec + ' 秒 · ') : '') + '丢包 ' + lostPct.toFixed(1) + '%';
+    }
+  }
+
+  function finishRecording(reason) {
+    if (!rec) return;
+    var r = rec; rec = null;
+    if (r.timer) clearInterval(r.timer);
+    $('overlay').classList.remove('show');
+    keepAwake(false);
+    if (r.phase !== 'rec' || r.values.length < HZ * 2) {
+      toast(reason ? reason + '（不足 2 秒，未保存）' : '已取消，不足 2 秒未保存', 3500);
+      return;
+    }
+    beep(880, 0.15); beep(880, 0.15, 0.25);
+    var item = {
+      id: stamp(r.startedAt), createdAt: r.startedAt, label: r.label, category: r.category,
+      values: r.values, lost: r.lost, uploaded: false
+    };
+    recordings.unshift(item);
+    saveRecs();
+    renderList();
+    var lp = item.lost / item.values.length * 100;
+    toast((reason ? reason + '，' : '') + '已保存 ' + item.label + ' ' + (item.values.length / HZ).toFixed(1) + ' 秒' +
+      (lp > 0 ? '（丢包 ' + lp.toFixed(1) + '%）' : ''), 3500);
+    if ($('autoUp').checked && getKey()) uploadOne(item);
+  }
+
+  // 长按停止 / 倒计时中点一下取消
+  (function () {
+    var btn = $('ovStop'), bar = btn.querySelector('i'), t = null, startT = 0, raf = null;
+    function anim() {
+      var p = Math.min(1, (Date.now() - startT) / 800);
+      bar.style.width = (p * 100) + '%';
+      if (p < 1) raf = requestAnimationFrame(anim);
+    }
+    function down(e) {
+      e.preventDefault();
+      if (rec && rec.phase === 'cd') { finishRecording('已取消'); return; }
+      startT = Date.now(); anim();
+      t = setTimeout(function () { finishRecording(); }, 800);
+    }
+    function up() { clearTimeout(t); t = null; cancelAnimationFrame(raf); bar.style.width = '0'; }
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('pointercancel', up);
+  })();
+
+  // ---------- 导出 ----------
+  function csvName(r) { return r.label + '.' + r.id + '.csv'; }
+  function toCSV(r) {
+    var out = ['timestamp,accX,accY,accZ,gyrX,gyrY,gyrZ'];
+    for (var i = 0; i < r.values.length; i++) out.push((i * INTERVAL_MS) + ',' + r.values[i].join(','));
+    return out.join('\n') + '\n';
+  }
+  function showModal(title, text) {
+    $('modalTitle').textContent = title; $('modalText').value = text; $('modal').classList.add('show');
+  }
+  function exportRecs(list) {
+    if (!list.length) { toast('没有可导出的数据'); return; }
+    var files = null;
+    try { files = list.map(function (r) { return new File([toCSV(r)], csvName(r), { type: 'text/csv' }); }); } catch (e) { files = null; }
+    if (files && navigator.canShare && navigator.share) {
+      var ok = false;
+      try { ok = navigator.canShare({ files: files }); } catch (e) { ok = false; }
+      if (ok) {
+        navigator.share({ files: files }).catch(function (err) {
+          if (err && err.name === 'AbortError') return;
+          fallbackExport(list);
+        });
+        return;
+      }
+    }
+    fallbackExport(list);
+  }
+  function fallbackExport(list) {
+    if (list.length === 1) { showModal(csvName(list[0]), toCSV(list[0])); return; }
+    // 多个文件：尝试逐个下载；不行的话可以对单条记录点"导出"再复制
+    var i = 0;
+    (function next() {
+      if (i >= list.length) return;
+      var r = list[i++];
+      try {
+        var url = URL.createObjectURL(new Blob([toCSV(r)], { type: 'text/csv' }));
+        var a = document.createElement('a'); a.href = url; a.download = csvName(r);
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      } catch (e) { }
+      setTimeout(next, 400);
+    })();
+    toast('如果没有出现下载，请对单条记录点"导出"再复制', 4000);
+  }
+
+  // ---------- 上传到 Edge Impulse ----------
+  function getKey() { return ($('apiKey').value || '').trim(); }
+  function uploadOne(r) {
+    var key = getKey();
+    if (!key) { $('settings').open = true; toast('先在"设置"里填 Edge Impulse API Key'); return Promise.resolve(false); }
+    var body = {
+      protected: { ver: 'v1', alg: 'none', iat: Math.floor(r.createdAt / 1000) },
+      signature: new Array(65).join('0'),
+      payload: {
+        device_name: 'nano33-ble-sense', device_type: 'ARDUINO_NANO33_BLE_SENSE',
+        interval_ms: INTERVAL_MS, sensors: SENSORS, values: r.values
+      }
+    };
+    var fd = new FormData();
+    fd.append('data', new Blob([JSON.stringify(body)], { type: 'application/json' }), r.label + '.' + r.id + '.json');
+    r._busy = true; renderList();
+    return fetch('https://ingestion.edgeimpulse.com/api/' + (r.category === 'testing' ? 'testing' : 'training') + '/files', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'x-label': r.label },
+      body: fd
+    }).then(function (res) {
+      return res.text().then(function (txt) {
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + txt.slice(0, 160));
+        r.uploaded = true; r._busy = false; saveRecs(); renderList();
+        toast('已上传 ' + r.label + '.' + r.id);
+        return true;
+      });
+    }).catch(function (err) {
+      r._busy = false; renderList();
+      var msg = err && err.message ? err.message : String(err);
+      if (/Load failed|Failed to fetch|NetworkError/i.test(msg)) msg = '网络错误或被浏览器拦截，可以改用"导出 CSV"';
+      toast('上传失败：' + msg, 5000);
+      return false;
+    });
+  }
+  function uploadAll() {
+    var list = recordings.filter(function (r) { return !r.uploaded; });
+    if (!list.length) { toast('没有未上传的数据'); return; }
+    var i = 0;
+    (function next() {
+      if (i >= list.length) { toast('全部处理完'); return; }
+      uploadOne(list[i++]).then(function (ok) { if (ok) next(); });
+    })();
+  }
+
+  // ---------- 列表渲染 ----------
+  function renderSummary() {
+    if (!recordings.length) { $('summary').textContent = '还没有数据'; return; }
+    var tot = {};
+    recordings.forEach(function (r) {
+      var k = r.label + (r.category === 'testing' ? '（测试）' : '');
+      tot[k] = (tot[k] || 0) + r.values.length / HZ;
+    });
+    $('summary').innerHTML = Object.keys(tot).sort().map(function (k) {
+      return '<b>' + k + '</b> ' + fmtDur(tot[k]);
+    }).join(' · ') + '<div class="muted">建议每类累计 5–10 分钟</div>';
+  }
+
+  function renderList() {
+    renderSummary();
+    var el = $('list'); el.innerHTML = '';
+    recordings.forEach(function (r) {
+      var lp = r.values.length ? r.lost / r.values.length * 100 : 0;
+      var div = document.createElement('div'); div.className = 'item';
+      var head = document.createElement('div');
+      head.innerHTML = '<span class="t"></span><span class="tag"></span>' +
+        '<div class="muted"></div>';
+      head.querySelector('.t').textContent = r.label;
+      head.querySelector('.tag').textContent = r.category === 'testing' ? '测试' : '训练';
+      head.querySelector('.muted').innerHTML =
+        r.id + ' · ' + (r.values.length / HZ).toFixed(1) + ' 秒 · ' +
+        '<span class="' + (lp > 3 ? 'bad' : lp > 0.5 ? 'warn' : '') + '">丢包 ' + lp.toFixed(1) + '%</span> · ' +
+        (r.uploaded ? '<span class="okc">已上传</span>' : (r._busy ? '上传中…' : '未上传'));
+      div.appendChild(head);
+      var row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '6px';
+      var bUp = document.createElement('button'); bUp.className = 'small'; bUp.textContent = r.uploaded ? '重新上传' : '上传';
+      bUp.disabled = !!r._busy;
+      bUp.onclick = function () { uploadOne(r); };
+      var bEx = document.createElement('button'); bEx.className = 'small'; bEx.textContent = '导出';
+      bEx.onclick = function () { exportRecs([r]); };
+      var bDel = document.createElement('button'); bDel.className = 'small'; bDel.textContent = '删除';
+      var armed = false;
+      bDel.onclick = function () {
+        if (!armed) { armed = true; bDel.textContent = '确认删除？'; bDel.classList.add('bad');
+          setTimeout(function () { armed = false; bDel.textContent = '删除'; bDel.classList.remove('bad'); }, 3000); return; }
+        recordings = recordings.filter(function (x) { return x !== r; }); saveRecs(); renderList();
+      };
+      row.appendChild(bUp); row.appendChild(bEx); row.appendChild(bDel);
+      div.appendChild(row);
+      el.appendChild(div);
+    });
+  }
+
+  // ---------- 实时曲线 ----------
+  var cvs = $('plot'), ctx = cvs.getContext('2d');
+  function resizeCanvas() {
+    var dpr = window.devicePixelRatio || 1;
+    cvs.width = Math.round(cvs.clientWidth * dpr); cvs.height = Math.round(cvs.clientHeight * dpr);
+  }
+  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  var lastDraw = 0;
+  function draw(ts) {
+    requestAnimationFrame(draw);
+    if (ts - lastDraw < 66) return; lastDraw = ts;
+    if (cvs.width !== Math.round(cvs.clientWidth * (window.devicePixelRatio || 1))) resizeCanvas();
+    var w = cvs.width, h = cvs.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = cssVar('--line'); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+    if (!live.length) return;
+    var m = 20;
+    for (var i = 0; i < live.length; i++) for (var j = 0; j < 3; j++) m = Math.max(m, Math.abs(live[i][j]));
+    var cols = [cssVar('--cx'), cssVar('--cy'), cssVar('--cz')];
+    ctx.lineWidth = 1.5 * (window.devicePixelRatio || 1);
+    for (var a = 0; a < 3; a++) {
+      ctx.strokeStyle = cols[a]; ctx.beginPath();
+      for (var k = 0; k < live.length; k++) {
+        var x = (LIVE_N - live.length + k) / (LIVE_N - 1) * w;
+        var y = h / 2 - live[k][a] / m * (h / 2 - 4);
+        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    if (rec) updateOverlay();
+  }
+
+  setInterval(function () {
+    if (connected) {
+      var total = rxCount + lostTotal;
+      $('rateLine').textContent = '接收速率 ' + rxWindow + ' Hz · 丢包 ' + (total ? (lostTotal / total * 100).toFixed(1) : '0.0') + '%';
+    } else {
+      $('rateLine').textContent = '接收速率 – · 丢包 –';
+    }
+    rxWindow = 0;
+    if (lastSample) {
+      var s = lastSample;
+      $('vals').textContent = 'acc (m/s²) ' + fmtV(s[0]) + ' ' + fmtV(s[1]) + ' ' + fmtV(s[2]) +
+        '\ngyr (°/s)  ' + fmtV(s[3]) + ' ' + fmtV(s[4]) + ' ' + fmtV(s[5]);
+    }
+  }, 1000);
+
+  // ---------- 初始化 ----------
+  function buildChips() {
+    var el = $('chips');
+    LABELS.forEach(function (l) {
+      var b = document.createElement('button'); b.className = 'chip' + (l[0] === selLabel ? ' sel' : '');
+      b.innerHTML = '<b></b><span></span>';
+      b.querySelector('b').textContent = l[1]; b.querySelector('span').textContent = l[0];
+      b.onclick = function () {
+        selLabel = l[0]; $('customLabel').value = '';
+        Array.prototype.forEach.call(el.children, function (c) { c.classList.remove('sel'); });
+        b.classList.add('sel');
+      };
+      el.appendChild(b);
+    });
+  }
+
+  function init() {
+    if (!navigator.bluetooth) $('noBle').style.display = 'block';
+    buildChips();
+    loadRecs(); renderList();
+    $('apiKey').value = lsGet(KEY_KEY, '');
+    $('autoUp').checked = lsGet(AUTO_KEY, '0') === '1';
+    $('apiKey').addEventListener('change', function () { lsSet(KEY_KEY, getKey()); toast('API Key 已保存'); });
+    $('autoUp').addEventListener('change', function () { lsSet(AUTO_KEY, $('autoUp').checked ? '1' : '0'); });
+    $('btnShowKey').onclick = function () {
+      var k = $('apiKey'); k.type = k.type === 'password' ? 'text' : 'password';
+      $('btnShowKey').textContent = k.type === 'password' ? '显示' : '隐藏';
+    };
+    $('btnConnect').onclick = function () { ensureAudio(); if (connected) disconnect(); else connect(); };
+    $('btnRec').onclick = startRecording;
+    $('btnUpAll').onclick = uploadAll;
+    $('btnExpAll').onclick = function () { exportRecs(recordings.slice()); };
+    var clearArmed = false;
+    $('btnClearUp').onclick = function () {
+      var n = recordings.filter(function (r) { return r.uploaded; }).length;
+      if (!n) { toast('没有已上传的记录'); return; }
+      if (!clearArmed) { clearArmed = true; $('btnClearUp').textContent = '确认清除 ' + n + ' 条？';
+        setTimeout(function () { clearArmed = false; $('btnClearUp').textContent = '清除已上传'; }, 3000); return; }
+      recordings = recordings.filter(function (r) { return !r.uploaded; }); saveRecs(); renderList();
+      clearArmed = false; $('btnClearUp').textContent = '清除已上传';
+    };
+    $('modalClose').onclick = function () { $('modal').classList.remove('show'); };
+    $('modalCopy').onclick = function () {
+      var ta = $('modalText'); ta.focus(); ta.select();
+      var done = function () { toast('已复制'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { try { document.execCommand('copy'); done(); } catch (e) { } });
+      else { try { document.execCommand('copy'); done(); } catch (e) { } }
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && rec) toast('页面切到后台，数据可能中断');
+    });
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    setConnUI();
+    requestAnimationFrame(draw);
+  }
+
+  // 供测试用
+  window.__n33 = { handleSample: handleSample, recAdd: recAdd, toCSV: toCSV,
+    _state: function () { return { rec: rec, recordings: recordings, lostTotal: lostTotal }; },
+    _setRec: function (r) { rec = r; }, _finish: finishRecording };
+
+  init();
+})();
+</script>
+</body>
+</html>
