@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f7f37">
+<title>Nano33 动作识别</title>
+<style>
+  /* 鲜艳的颜色只用来表示动作，和板子上 RGB LED 的颜色对应 */
+  :root { --page: #ffffff; --ink: #000000; --soft: #5a5f66; --rule: #d9dce0; --fill: #eceef0; --hot: #f4f5f7; }
+  @media (prefers-color-scheme: dark) { :root { --page: #000000; --ink: #ffffff; --soft: #a4a9b0; --rule: #2f3236; --fill: #24272a; --hot: #17191b; } }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--page); color: var(--ink);
+    font: 17px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; -webkit-text-size-adjust: 100%; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; touch-action: manipulation; cursor: pointer; }
+  button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+  button:disabled { opacity: .35; cursor: default; }
+  .big { font-family: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  .wrap { max-width: 620px; margin: 0 auto; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* 场景 */
+  #now { position: relative; overflow: hidden; background: var(--bg); color: var(--fg); height: 490px; height: clamp(490px, 66svh, 680px); }
+  .off #now { height: 620px; height: clamp(600px, 88svh, 760px); }
+  #scene, #tScene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #now .wrap { position: relative; padding: env(safe-area-inset-top) 20px 0; }
+  .bar { display: flex; justify-content: space-between; align-items: center; min-height: 60px; gap: 16px; }
+  #drop { min-height: 44px; font-weight: 600; font-size: 15px; white-space: nowrap; }
+  .lang { display: flex; border-radius: 18px; padding: 3px; position: relative; }
+  .lang::before { content: ""; position: absolute; inset: 0; border-radius: 18px; background: currentColor; opacity: .18; }
+  .lang button { position: relative; min-width: 44px; height: 32px; padding: 0 10px; border-radius: 16px; font-size: 14px; font-weight: 600; }
+  .lang button::after { content: ""; position: absolute; inset: -9px 0; }
+  .lang button[aria-pressed=true] { background: var(--fg); color: var(--bg); }
+
+  .says { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 4px; }
+  #name { font-size: 62px; line-height: 1.06; font-weight: 700; }
+  :lang(en) #name, :lang(es) #name { font-size: 43px; letter-spacing: -.015em; max-width: 6.4em; }
+  #conf { text-align: right; font-size: 14px; line-height: 1.25; white-space: nowrap; }
+  #conf b { display: block; font-size: 32px; line-height: 1.1; font-weight: 700; }
+  #meter, #tMeter { height: 7px; border-radius: 4px; position: relative; overflow: hidden; margin: 10px 0 7px; }
+  #meter::before, #tMeter::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: .26; }
+  #meter i, #tMeter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 4px; background: currentColor; transition: width .2s linear; }
+  .sub { display: flex; gap: 14px; justify-content: space-between; font-size: 14px; }
+
+  #start { padding: 8px 0 0; }
+  #start h1 { font-size: 34px; line-height: 1.18; font-weight: 700; margin: 0 0 10px; max-width: 13em; text-wrap: balance; }
+  :lang(en) #start h1, :lang(es) #start h1 { font-size: 29px; max-width: 14em; letter-spacing: -.01em; }
+  #start p { margin: 0 0 18px; font-size: 16px; max-width: 32em; }
+  .solid { background: var(--fg); color: var(--bg); font-weight: 700; min-height: 54px; padding: 0 28px; border-radius: 27px; }
+  #start #err { font-weight: 600; }
+  .on #start, .off #live, .off #drop { display: none; }
+
+  /* 最近 60 秒 */
+  #strip { width: 100%; height: 40px; display: block; background: var(--fill); }
+  .scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--soft); padding: 5px 20px 0; }
+
+  /* 动作列表 */
+  .list { padding: 24px 20px calc(32px + env(safe-area-inset-bottom)); }
+  .list h2 { font-size: 24px; line-height: 1.3; font-weight: 700; margin: 0 0 4px; }
+  .list > p { margin: 0 0 12px; color: var(--soft); font-size: 15px; }
+  .act { display: grid; grid-template-columns: 62px 1fr auto auto; column-gap: 13px; align-items: center; padding: 10px; margin: 0 -10px; border-radius: 20px; position: relative; }
+  .act + .act::before { content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 1px; background: var(--rule); }
+  .act.hot { background: var(--hot); }
+  .act .pic { width: 62px; height: 62px; border-radius: 15px; overflow: hidden; display: block; }
+  .act .pic:disabled { opacity: 1; }
+  .act .pic canvas { width: 62px; height: 62px; display: block; }
+  .act .nm { font-weight: 600; line-height: 1.25; }
+  .act .tm { font-size: 14px; color: var(--soft); }
+  .act .sc { font-size: 23px; font-weight: 700; text-align: right; }
+  .act .go { min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--fill); font-weight: 600; font-size: 15px; }
+  .act .why { grid-column: 2 / -1; font-size: 14px; color: var(--soft); padding-top: 3px; }
+  .act .why:empty { display: none; }
+  .foot { display: flex; flex-wrap: wrap; gap: 12px 10px; align-items: center; margin-top: 18px; }
+  .foot button { min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--fill); font-weight: 600; font-size: 15px; }
+  #unsure { margin: 14px 0 0; color: var(--soft); font-size: 14px; }
+
+  /* 实测全屏 */
+  #test { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column; background: var(--bg); color: var(--fg); padding: calc(20px + env(safe-area-inset-top)) 24px calc(22px + env(safe-area-inset-bottom)); overflow: hidden; }
+  #test.show { display: flex; }
+  #test > div, #test > p { position: relative; width: 100%; max-width: 572px; margin-left: auto; margin-right: auto; }
+  #tTop { font-size: 26px; line-height: 1.25; font-weight: 700; }
+  #tSub { font-size: 17px; margin-top: 3px; min-height: 1.5em; }
+  #tBig { font-size: 116px; line-height: 1; font-weight: 700; letter-spacing: -.02em; margin-top: 2px; }
+  #tBig small { font-size: 32px; letter-spacing: 0; margin-left: 6px; }
+  #tNote { font-size: 16px; line-height: 1.4; margin: 0; white-space: pre-line; }
+  #tBtns { display: flex; gap: 12px; margin-top: auto; }
+  #tBtns button { flex: 1; min-height: 58px; border-radius: 29px; font-weight: 700; background: var(--fg); color: var(--bg); position: relative; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #tBtns button.quiet { background: var(--bg); color: var(--fg); }
+  #tBtns button i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: currentColor; opacity: .3; }
+  #tBtns button span { position: relative; }
+
+  #toast { position: fixed; left: 20px; right: 20px; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 420px; background: var(--ink); color: var(--page); padding: 13px 18px; border-radius: 14px; font-size: 15px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 359px) { .act { grid-template-columns: 52px 1fr auto auto; column-gap: 10px; } .act .pic, .act .pic canvas { width: 52px; height: 52px; } .act .go { padding: 0 12px; } #start h1 { font-size: 29px; } }
+  @media (max-height: 600px) { #tBig { font-size: 84px; } }
+  @media (max-height: 500px) and (orientation: landscape) { #now, .off #now { height: 390px; } #start { max-width: 400px; } #start h1, :lang(en) #start h1, :lang(es) #start h1 { font-size: 25px; } #start p { font-size: 14px; margin-bottom: 12px; } #tBig { font-size: 60px; } }
+</style>
+</head>
+<body class="off">
+
+<section id="now">
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <div class="bar">
+      <div class="lang" role="group" aria-label="Language / Idioma / 语言">
+        <button data-lang="zh" lang="zh-CN">中文</button><button data-lang="en" lang="en" aria-label="English">EN</button><button data-lang="es" lang="es" aria-label="Español">ES</button>
+      </div>
+      <button id="drop" data-t="drop"></button>
+    </div>
+    <div id="start">
+      <h1 class="big" data-t="h1"></h1>
+      <p id="startTip"></p>
+      <p id="err" role="alert" hidden></p>
+      <button id="connect" class="solid"></button>
+    </div>
+    <div id="live">
+      <div class="says"><div id="name" class="big"></div><div id="conf" class="num big"></div></div>
+      <div id="meter"><i></i></div>
+      <div class="sub"><span id="label"></span><span id="link" class="num"></span></div>
+    </div>
+  </div>
+</section>
+
+<canvas id="strip" role="img"></canvas>
+<div class="wrap scale"><span data-t="ago60"></span><span data-t="ago30"></span><span data-t="nowt"></span></div>
+
+<section class="wrap list">
+  <h2 class="big" data-t="h2"></h2>
+  <p data-t="intro"></p>
+  <div id="acts"></div>
+  <p id="unsure" class="num"></p>
+  <div class="foot"><button id="copy" data-t="copy"></button><button id="wipe"></button></div>
+</section>
+
+<section id="test" role="dialog" aria-modal="true" aria-labelledby="tTop">
+  <canvas id="tScene" aria-hidden="true"></canvas>
+  <div id="tTop" class="big"></div>
+  <div id="tSub"></div>
+  <div id="tBig" class="num big"></div>
+  <div id="tMeter"><i></i></div>
+  <p id="tNote" class="num"></p>
+  <div id="tBtns"></div>
+</section>
+<div id="toast" role="status"></div>
+
+<script>
+// ====================================================================
+// 动画：一个有骨骼的小人 + 每个动作一个场景（全部用 canvas 现画，不需要图片）
+// 坐标单位约等于 1 厘米；人物朝右，y 向下
+// ====================================================================
+var Anim = (function () {
+  var WEAR = 'thigh';                   // 小人把板子戴在哪里：'thigh' 大腿，'waist' 腰侧
+  var TH = 40, SH = 39, AH = 8, BALL = 14, HEEL = 6;      // 大腿、小腿、踝高、脚掌、脚跟
+  var D = Math.PI / 180, TAU = Math.PI * 2;
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function ease(u) { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); }
+  function mod(a, n) { return ((a % n) + n) % n; }
+  function rnd(i) { var s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
+  function keys(k, u) {                 // 关键帧之间平滑插值：[[u, 值], ...]
+    for (var i = 1; i < k.length; i++) if (u <= k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * ease((u - k[i - 1][0]) / (k[i][0] - k[i - 1][0]));
+    return k[k.length - 1][1];
+  }
+
+  // ---------- 步态 ----------
+  // T 周期（秒）  S 一个周期前进的距离  V 一个周期上升的高度  d 着地占比  hip 髋部高度
+  var GAIT = {
+    walking: { T: 1.12, S: 104, V: 0, d: 0.62, off: 0, hip: 83.4, bob: 1.8, lean: 3,
+      foot: [[0, -20], [0.09, 0], [0.36, 0], [0.62, 48], [0.68, 55], [0.84, 0], [1, -20]], lift: [[0, 0], [0.5, 5], [1, 0]],
+      arm: 24, elbow: 14 },
+    running: { T: 0.72, S: 196, V: 0, d: 0.35, off: -5, hip: 77.5, bob: 5.5, lean: 12,
+      foot: [[0, -8], [0.05, 0], [0.15, 0], [0.35, 58], [0.5, 100], [0.8, 14], [1, -8]], lift: [[0, 0], [0.34, 34], [0.62, 26], [1, 0]],
+      arm: 44, elbow: 88 },
+    upstairs: { T: 1.36, S: 64, V: 36, d: 0.62, off: 7, hip: 79, bob: 1.2, lean: 11,
+      foot: [[0, 0], [0.38, 0], [0.62, 40], [0.72, 24], [0.86, 0], [1, 0]], lift: [[0, 0], [0.4, 17], [1, 0]],
+      rise: function (u) { return ease(u / 0.52); }, arm: 20, elbow: 38 },
+    downstairs: { T: 1.18, S: 64, V: -36, d: 0.60, off: 3, hip: 73, bob: 1.4, lean: -1,
+      foot: [[0, 16], [0.1, 0], [0.34, 0], [0.6, 46], [0.7, 26], [0.86, 6], [1, 16]], lift: [[0, 0], [0.5, 11], [1, 0]],
+      rise: function (u) { return ease((u - 0.42) / 0.58); }, arm: 15, elbow: 26 }
+  };
+  var STEP = { w: 32, h: 18, base: 30 };  // 台阶宽、高，以及人物脚下离场景地面的高度
+
+  function ankle(x, y, f) {              // 脚的俯仰角 f：>0 抬脚跟（绕脚掌转），<0 抬脚尖（绕脚跟转）
+    var s = Math.sin(f), c = Math.cos(f);
+    return f >= 0 ? [x + BALL - BALL * c + AH * s, y - BALL * s - AH * c] : [x - HEEL + HEEL * c + AH * s, y + HEEL * s - AH * c];
+  }
+  function footAt(g, p) {                // 一只脚在身体坐标系里的位置，p 为该脚的相位
+    var x, y, f = keys(g.foot, p) * D, a = g.S * g.d / 2;
+    if (p < g.d) { x = a - g.S * p; y = g.V * (p - g.d / 2); }
+    else {
+      var u = (p - g.d) / (1 - g.d), m = -g.S * (1 - g.d), u2 = u * u, u3 = u2 * u;
+      x = (2 * u3 - 3 * u2 + 1) * -a + (u3 - 2 * u2 + u) * m + (-2 * u3 + 3 * u2) * a + (u3 - u2) * m;
+      var y0 = g.V * g.d / 2, r = g.rise ? g.rise(u) : u;
+      y = y0 + (-y0 - y0) * r - keys(g.lift, u);
+    }
+    var q = ankle(x + g.off, y, f);
+    return { x: q[0], y: q[1], f: f };
+  }
+  function leg(hx, hy, ax, ay) {         // 两段骨骼反解，膝盖朝前
+    var dx = ax - hx, dy = ay - hy, d = clamp(Math.sqrt(dx * dx + dy * dy), 12, TH + SH - 0.3);
+    var b = Math.atan2(dx, dy), th = b + Math.acos(clamp((TH * TH + d * d - SH * SH) / (2 * TH * d), -1, 1));
+    var kx = hx + TH * Math.sin(th), ky = hy + TH * Math.cos(th);
+    var ex = hx + d * Math.sin(b), ey = hy + d * Math.cos(b);
+    return [th, Math.atan2(ex - kx, ey - ky)];
+  }
+
+  function phase(k, t) { return mod(t / GAIT[k].T, 1); }
+  function lift0(k) { return k === 'upstairs' || k === 'downstairs' ? STEP.base : 0; }
+
+  function pose(k, t) {
+    var g = GAIT[k], P, n, f, a, b;
+    if (g) {
+      var p = phase(k, t), q = mod(p + 0.5, 1), up = lift0(k);
+      var hy = -(g.hip + (k === 'running' ? -1 : 1) * g.bob * Math.cos(2 * TAU * (p - g.d / 2)));
+      n = footAt(g, p); f = footAt(g, q); a = leg(0, hy, n.x, n.y); b = leg(0, hy, f.x, f.y);
+      var w = Math.cos(TAU * (p - 0.02));
+      P = { hx: 0, hy: -hy + up, lean: (g.lean + 1.2 * Math.cos(2 * TAU * p)) * D, nod: 0,
+        s1: (-g.arm * w - 2) * D, e1: (g.elbow - g.arm * 0.35 * w) * D, s2: (g.arm * w - 2) * D, e2: (g.elbow + g.arm * 0.35 * w) * D,
+        t1: a[0], k1: a[1], f1: n.f, t2: b[0], k2: b[1], f2: f.f };
+      return P;
+    }
+    var br = Math.sin(TAU * t / 3.6);
+    if (k === 'sitcheer') {              // 坐着庆祝
+      P = pose('sitting', t); P.s1 = (196 + 9 * Math.sin(TAU * t * 2.2)) * D; P.s2 = (150 - 9 * Math.sin(TAU * t * 2.2)) * D; P.e1 = -8 * D; P.e2 = 10 * D; P.nod = -6 * D; P.lean = -3 * D;
+      return P;
+    }
+    if (k === 'sitting') {
+      var tap = Math.max(0, Math.sin(TAU * t / 0.9)) * (mod(t, 9) < 4.5 ? 1 : 0), fa = -14 * tap * D;
+      n = ankle(25, 0, 0); f = ankle(33, 0, fa); a = leg(-14, -45, n[0], n[1]); b = leg(-14, -45, f[0], f[1]);
+      var look = ease((mod(t, 11) - 8) / 0.5) - ease((mod(t, 11) - 10.2) / 0.5);
+      return { hx: -14, hy: 45, lean: (-5 + 0.8 * br) * D, nod: (15 - 20 * look) * D, s1: (24 + br) * D, e1: 74 * D, s2: (30 + br) * D, e2: 70 * D,
+        t1: a[0], k1: a[1], f1: 0, t2: b[0], k2: b[1], f2: fa };
+    }
+    // 站着、不确定、等待、庆祝：都从站姿出发
+    var sw = Math.sin(TAU * t / 5.2) * 1.3, hh = -(85.6 + 0.25 * br), jump = 0;
+    P = { lean: (0.8 + 0.7 * br) * D, nod: 0, s1: (-3 + br) * D, e1: 9 * D, s2: (3 - br) * D, e2: 10 * D };
+    if (k === 'standing') {              // 每隔几秒抬手看一眼手表
+      var m = mod(t, 7), u = ease((m - 3.4) / 0.55) - ease((m - 5.6) / 0.6);
+      P.s1 += 34 * u * D; P.e1 += 92 * u * D; P.nod = 20 * u * D;
+    } else if (k === 'uncertain') {      // 托着下巴想
+      P.s1 = (62 + br) * D; P.e1 = (134 + 5 * Math.sin(TAU * t * 1.6) * (mod(t, 4) < 2 ? 1 : 0)) * D; P.s2 = 28 * D; P.e2 = 62 * D; P.nod = (-3 + 5 * Math.sin(TAU * t / 4)) * D;
+    } else if (k === 'idle') {           // 招手
+      P.s2 = 118 * D; P.e2 = (38 + 24 * Math.sin(TAU * t / 0.8)) * D; P.nod = -4 * D;
+    } else if (k === 'cheer') {
+      var c = mod(t, 0.8) / 0.8; jump = 15 * Math.max(0, Math.sin(Math.PI * clamp((c - 0.2) / 0.8, 0, 1))); var cr = 9 * Math.max(0, Math.cos(TAU * c * 1.1)) * (c < 0.22 ? 1 : 0);
+      hh = -(83 - cr); sw = 0; P.s1 = (203 + 8 * Math.sin(TAU * t * 2.5)) * D; P.s2 = (146 - 8 * Math.sin(TAU * t * 2.5)) * D; P.e1 = -8 * D; P.e2 = 10 * D; P.nod = -9 * D;
+    }
+    n = ankle(3, -jump, jump > 1 ? 24 * D : 0); f = ankle(-3, -jump, jump > 1 ? 30 * D : 0);
+    a = leg(sw, hh - jump, n[0], n[1]); b = leg(sw, hh - jump, f[0], f[1]);
+    P.hx = sw; P.hy = -hh + jump; P.t1 = a[0]; P.k1 = a[1]; P.f1 = jump > 1 ? 24 * D : 0; P.t2 = b[0]; P.k2 = b[1]; P.f2 = jump > 1 ? 30 * D : 0;
+    return P;
+  }
+  function mix(a, b, u) { var r = {}; for (var i in b) r[i] = a[i] + (b[i] - a[i]) * u; return r; }
+
+  // ---------- 画人 ----------
+  var C = { skin: '#f4b58a', skin2: '#dc946a', hair: '#2a1a1f', top: '#ff7a2f', top2: '#d95a17', leg: '#26315e', leg2: '#182044', shoe: '#ffffff', shoe2: '#cfd6e6', line: '#ffffff' };
+  function cap(c, x1, y1, r1, x2, y2, r2) {
+    var a = Math.atan2(y2 - y1, x2 - x1), s = Math.sin(a), k = Math.cos(a);
+    c.beginPath(); c.arc(x1, y1, r1, 0, TAU); c.fill(); c.beginPath(); c.arc(x2, y2, r2, 0, TAU); c.fill();
+    c.beginPath(); c.moveTo(x1 - s * r1, y1 + k * r1); c.lineTo(x2 - s * r2, y2 + k * r2); c.lineTo(x2 + s * r2, y2 - k * r2); c.lineTo(x1 + s * r1, y1 - k * r1); c.closePath(); c.fill();
+  }
+  function shoePath(c) { c.beginPath(); c.moveTo(-6.5, -3); c.quadraticCurveTo(-9, 3, -7.5, 8); c.lineTo(17, 8); c.quadraticCurveTo(20.5, 7, 17.5, 3.2); c.quadraticCurveTo(12, 1, 6, -4); c.closePath(); }
+
+  function person(c, P, ox, gy, o) {
+    var hx = ox + P.hx, hy = gy - P.hy, sl = Math.sin(P.lean), cl = Math.cos(P.lean);
+    var sx = hx + 45 * sl, sy = hy - 45 * cl, na = P.lean * 0.55, nx = sx + 9 * Math.sin(na), ny = sy - 9 * Math.cos(na);
+    var ha = P.lean * 0.4 + P.nod, qx = nx + 15 * Math.sin(ha * 0.6 + 0.12), qy = ny - 15 * Math.cos(ha * 0.6 + 0.12);
+    function L(t, k) { var x = hx + TH * Math.sin(t), y = hy + TH * Math.cos(t); return [x, y, x + SH * Math.sin(k), y + SH * Math.cos(k)]; }
+    function A(s, e) { var x = sx + 25 * Math.sin(s), y = sy + 3 + 25 * Math.cos(s); return [x, y, x + 23 * Math.sin(s + e), y + 23 * Math.cos(s + e)]; }
+    var n = L(P.t1, P.k1), f = L(P.t2, P.k2), a = A(P.s1, P.e1), b = A(P.s2, P.e2);
+    function shoe(x, y, r, col, out) { c.save(); c.translate(x, y); c.rotate(r); shoePath(c); if (out) { c.lineWidth = out * 2; c.lineJoin = 'round'; c.strokeStyle = col; c.stroke(); } c.fillStyle = col; c.fill(); if (!out) { c.fillStyle = col === C.shoe ? C.top : C.top2; c.fillRect(-7.5, 5.6, 26, 2.4); } c.restore(); }
+    function body(e) {                   // e > 0 时画外轮廓
+      function col(x) { c.fillStyle = e ? C.line : x; }
+      col(C.top2); cap(c, sx, sy + 3, 5.4 + e, b[0], b[1], 4.7 + e); cap(c, b[0], b[1], 4.7 + e, b[2], b[3], 3.9 + e);
+      col(C.skin2); c.beginPath(); c.arc(b[2], b[3], 4.3 + e, 0, TAU); c.fill();
+      shoe(f[2], f[3], P.f2, e ? C.line : C.shoe2, e);
+      col(C.leg2); cap(c, hx, hy, 8.8 + e, f[0], f[1], 6.6 + e); cap(c, f[0], f[1], 6.6 + e, f[2], f[3] - 1, 4.8 + e);
+      shoe(n[2], n[3], P.f1, e ? C.line : C.shoe, e);
+      col(C.leg); cap(c, hx, hy, 9.4 + e, n[0], n[1], 7.1 + e); cap(c, n[0], n[1], 7.1 + e, n[2], n[3] - 1, 5.1 + e);
+      col(C.skin2); cap(c, sx, sy, 5 + e, nx, ny, 5 + e);
+      col(C.top); cap(c, sx, sy + 4, 10.6 + e, hx - 0.5 * sl, hy - 3, 9.8 + e);
+      if (e) { c.beginPath(); c.arc(qx, qy, 13.4 + e, 0, TAU); c.fill(); c.beginPath(); c.arc(qx - 3, qy - 4, 13 + e, 0, TAU); c.fill(); }
+    }
+    body(3.2); body(0);
+    // 帽兜
+    c.fillStyle = C.top2; c.beginPath(); c.ellipse(sx - 6 + 2 * sl, sy - 3.5, 7, 4.6, 0.5 + P.lean, 0, TAU); c.fill();
+    // 头
+    c.save(); c.translate(qx, qy); c.rotate(ha);
+    c.fillStyle = C.skin; c.beginPath(); c.arc(0, 0, 13, 0, TAU); c.fill(); c.beginPath(); c.arc(12.6, 2.6, 2.6, 0, TAU); c.fill();
+    c.fillStyle = C.hair; c.beginPath(); c.moveTo(11.5, -7.2); c.quadraticCurveTo(4, -5.5, -1.5, -5.8); c.quadraticCurveTo(-2.4, 0, -5, 1.4); c.quadraticCurveTo(-5.4, 7, -8.6, 10.6); c.quadraticCurveTo(-17.5, 4, -15.6, -6.5); c.quadraticCurveTo(-12, -17.5, -0.5, -17.2); c.quadraticCurveTo(12.5, -18.5, 13.6, -9.6); c.closePath(); c.fill();
+    c.fillStyle = C.skin2; c.beginPath(); c.arc(-3.4, 2.2, 2.9, 0, TAU); c.fill();
+    var bl = mod(o.t, 3.7) < 0.12 ? 0.15 : 1; c.fillStyle = C.hair; c.beginPath(); c.ellipse(7.6, -0.6, 1.5, 2.1 * bl, 0, 0, TAU); c.fill();
+    c.strokeStyle = C.hair; c.lineWidth = 1.3; c.lineCap = 'round'; c.beginPath();
+    if (o.k === 'uncertain') { c.moveTo(6.5, 7.6); c.lineTo(10, 7); } else if (o.k === 'running' || o.k === 'cheer' || o.k === 'sitcheer') { c.arc(7.4, 6.2, 2.7, 0, Math.PI); } else { c.arc(7.2, 5.4, 3, 0.25, 2.1); }
+    c.stroke();
+    c.restore();
+    // 板子：绑带、外壳、和真实板子颜色一样的灯
+    c.save();
+    if (WEAR === 'thigh') { c.translate(hx + 19 * Math.sin(P.t1), hy + 19 * Math.cos(P.t1)); c.rotate(-P.t1); c.fillStyle = '#0c1024'; c.fillRect(-8.7, -2.4, 17.4, 4.8); }
+    else { c.translate(hx, hy - 6); c.rotate(P.lean); c.fillStyle = '#0c1024'; c.fillRect(-10, -2, 20, 4); }
+    c.fillStyle = '#ffffff'; rr(c, -5.6, -8.6, 11.2, 17.2, 2.6); c.fill(); c.fillStyle = '#008184'; rr(c, -4.2, -7.2, 8.4, 14.4, 1.6); c.fill();
+    if (o.led) {
+      var gl = 0.72 + 0.28 * Math.sin(TAU * o.t * 1.2), G = c.createRadialGradient(0, -1, 0, 0, -1, 13); G.addColorStop(0, o.led); G.addColorStop(0.35, o.led + '99'); G.addColorStop(1, o.led + '00');
+      c.globalAlpha = gl; c.fillStyle = G; c.beginPath(); c.arc(0, -1, 13, 0, TAU); c.fill(); c.globalAlpha = 1; c.fillStyle = '#ffffff'; c.beginPath(); c.arc(0, -1, 1.7, 0, TAU); c.fill();
+    }
+    c.restore();
+    // 坐着时手里的书
+    if (o.book > 0.02) {
+      c.save(); c.globalAlpha = o.book; c.translate(a[2] + 5, a[3] - 4); c.rotate(-0.5);
+      c.fillStyle = '#ffffff'; rr(c, -9, -12, 19, 23, 2); c.fill(); c.fillStyle = '#c8102e'; rr(c, -7.5, -10.5, 16, 20, 1.5); c.fill(); c.fillStyle = '#ffe9d6'; c.fillRect(-4, -6.5, 9, 2.2); c.fillRect(-4, -2.6, 6, 2.2);
+      c.restore();
+    }
+    // 近侧手臂
+    c.fillStyle = C.line; cap(c, sx, sy + 3, 5.8 + 1.7, a[0], a[1], 5 + 1.7); cap(c, a[0], a[1], 5 + 1.7, a[2], a[3], 4.1 + 1.7);
+    c.fillStyle = C.top; c.beginPath(); c.arc(sx, sy + 4, 10.4, 0, TAU); c.fill();
+    c.fillStyle = '#ff8f4d'; cap(c, sx, sy + 3, 5.8, a[0], a[1], 5); cap(c, a[0], a[1], 5, a[2], a[3], 4.1);
+    c.fillStyle = C.skin; c.beginPath(); c.arc(a[2] + 1.5 * Math.sin(P.s1 + P.e1), a[3] + 1.5 * Math.cos(P.s1 + P.e1), 4.6, 0, TAU); c.fill();
+  }
+  function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+
+  // ---------- 场景里的零件 ----------
+  function sky(c, W, H, g, a, b) { var G = c.createLinearGradient(0, Math.min(0, g - 330), 0, g); G.addColorStop(0, a); G.addColorStop(0.42, a); G.addColorStop(1, b); c.fillStyle = G; c.fillRect(0, 0, W, H); }
+  function disc(c, x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }
+  function cloud(c, x, y, s, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 11 * s, 0, TAU); c.arc(x + 14 * s, y - 7 * s, 14 * s, 0, TAU); c.arc(x + 31 * s, y - 2 * s, 11 * s, 0, TAU); c.rect(x, y, 31 * s, 11 * s); c.fill(); }
+  function tiles(W, gap, scroll, fn) { var i0 = Math.floor((scroll - gap) / gap), i1 = Math.ceil((scroll + W + gap) / gap); for (var i = i0; i <= i1; i++) fn(i * gap - scroll, i); }
+  function hills(c, W, H, y, amp, len, scroll, col) { c.fillStyle = col; c.beginPath(); c.moveTo(0, H); for (var x = 0; x <= W + 12; x += 12) { var q = (x + scroll) / len; c.lineTo(x, y - amp * (0.5 + 0.32 * Math.sin(q) + 0.18 * Math.sin(q * 2.3 + 1))); } c.lineTo(W + 12, H); c.closePath(); c.fill(); }
+  function tree(c, x, y, s, dark, light, sway) {
+    c.fillStyle = dark; c.fillRect(x - 3 * s, y - 38 * s, 6 * s, 38 * s);
+    disc(c, x + sway, y - 62 * s, 24 * s, dark); disc(c, x - 15 * s + sway, y - 46 * s, 17 * s, dark); disc(c, x + 16 * s + sway, y - 47 * s, 18 * s, dark);
+    disc(c, x + 5 * s + sway, y - 67 * s, 14 * s, light); disc(c, x + 17 * s + sway, y - 52 * s, 9 * s, light);
+  }
+  function bird(c, x, y, t, col) { var w = 5 * Math.sin(t * 9); c.strokeStyle = col; c.lineWidth = 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - 9, y - w); c.quadraticCurveTo(x - 4, y - 3, x, y); c.quadraticCurveTo(x + 4, y - 3, x + 9, y - w); c.stroke(); }
+  function city(c, W, y, gap, scroll, hmin, hvar, col, win, seed) {
+    tiles(W, gap, scroll, function (x, i) {
+      var h = hmin + hvar * rnd(i + seed), w = gap * (0.72 + 0.26 * rnd(i * 3 + seed)); c.fillStyle = col; c.fillRect(x, y - h, w, h + 2);
+      if (rnd(i * 7 + seed) > 0.7) c.fillRect(x + w / 2 - 1, y - h - 11, 2, 11);
+      if (win) { c.fillStyle = win; for (var r = 0; r * 12 + 10 < h - 6; r++) for (var q = 0; q * 9 + 6 < w - 5; q++) if (rnd(i * 31 + r * 5 + q * 13 + seed) > 0.52) c.fillRect(x + 5 + q * 9, y - h + 8 + r * 12, 4, 5.5); }
+    });
+  }
+  function steps(c, W, H, g, fx, k, t, col) {
+    var G = GAIT[k], p = phase(k, t), up = G.V > 0 ? -1 : 1;
+    var X = fx + G.S * (G.d / 2 - p) + G.off - 9, Y = g - STEP.base + G.V * (p - G.d / 2), j0 = Math.floor(-X / STEP.w) - 1, j1 = Math.ceil((W - X) / STEP.w) + 1, j;
+    // 扶手
+    c.strokeStyle = col.rail; c.lineCap = 'round'; c.lineWidth = 3;
+    for (j = j0; j <= j1; j++) if (mod(j, 3) === 0) { var px = X + j * STEP.w + 16, py = Y + up * j * STEP.h; c.beginPath(); c.moveTo(px, py); c.lineTo(px, py - 74); c.stroke(); }
+    c.lineWidth = 6; c.beginPath(); c.moveTo(X + j0 * STEP.w + 16, Y + up * j0 * STEP.h - 76); c.lineTo(X + j1 * STEP.w + 16, Y + up * j1 * STEP.h - 76); c.stroke();
+    c.fillStyle = col.body; c.beginPath(); c.moveTo(X + j0 * STEP.w, H + 40);
+    for (j = j0; j <= j1; j++) { c.lineTo(X + j * STEP.w, Y + up * j * STEP.h); c.lineTo(X + (j + 1) * STEP.w, Y + up * j * STEP.h); }
+    c.lineTo(X + (j1 + 1) * STEP.w, H + 40); c.closePath(); c.fill();
+    for (j = j0; j <= j1; j++) {
+      var x = X + j * STEP.w, y = Y + up * j * STEP.h; c.fillStyle = col.tread; c.fillRect(x - (up < 0 ? 2.5 : 0), y, STEP.w + 2.5, 4.6);
+      c.fillStyle = col.shade; if (up < 0) c.fillRect(x, y + 4.6, 2.4, STEP.h - 4.6); else c.fillRect(x + STEP.w - 2.4, y + 4.6, 2.4, STEP.h - 4.6);
+    }
+  }
+  function shadow(c, x, g, w, a) { c.fillStyle = 'rgba(0,0,0,' + a + ')'; c.beginPath(); c.ellipse(x, g + 2.5, w, 4, 0, 0, TAU); c.fill(); }
+
+  // ---------- 场景 ----------  t 决定人物脚下的速度，b 决定远处背景（“减弱动态效果”时 b 不动）
+  var SCENE = {
+    walking: function (c, W, H, g, fx, t, b) {
+      var v = GAIT.walking.S / GAIT.walking.T, s = t * v, z = b * v;
+      sky(c, W, H, g, '#0f7f37', '#8fd694'); disc(c, W * 0.8, g - 128, 25, '#eaf7b8');
+      cloud(c, mod(W * 0.9 - b * 5, W + 90) - 60, g - 176, 0.8, 'rgba(255,255,255,.32)'); cloud(c, mod(W * 0.3 - b * 3.4, W + 90) - 60, g - 142, 0.6, 'rgba(255,255,255,.26)');
+      bird(c, mod(b * 24, W + 160) - 60, g - 152 + 5 * Math.sin(b), b, '#0b5a28'); bird(c, mod(b * 24, W + 160) - 84, g - 141 + 5 * Math.sin(b + 1), b + 0.3, '#0b5a28');
+      hills(c, W, H, g - 34, 62, 130, z * 0.07, '#55b56c'); hills(c, W, H, g - 14, 48, 82, z * 0.16 + 200, '#359a50');
+      tiles(W, 122, z * 0.45, function (x, i) { var q = 0.86 + 0.5 * rnd(i); tree(c, x + 50 * rnd(i + 9), g - 3, q, '#0b6a2d', '#1c8a43', 1.6 * Math.sin(b * 1.3 + i)); });
+      c.fillStyle = '#0a5526'; c.fillRect(0, g - 5, W, H); c.fillStyle = '#d8c79a'; c.fillRect(0, g - 2, W, 13); c.fillStyle = '#bda878'; c.fillRect(0, g + 9, W, 2.5);
+      tiles(W, 46, s, function (x, i) { c.fillStyle = '#bda878'; c.fillRect(x + 20 * rnd(i), g + 3 + 3 * rnd(i + 3), 7, 2); });
+      tiles(W, 38, s * 1.18, function (x, i) {
+        var q = x + 24 * rnd(i + 5), y = g + 22 + 10 * rnd(i + 2); c.strokeStyle = '#2f9a4d'; c.lineWidth = 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(q - 3, y - 6); c.lineTo(q, y); c.lineTo(q + 1, y - 8); c.moveTo(q, y); c.lineTo(q + 5, y - 5); c.stroke();
+        if (rnd(i + 40) > 0.55) disc(c, q + 1, y - 9, 2.6, ['#ffffff', '#ffd84d', '#ff9ab0'][Math.floor(rnd(i + 8) * 3)]);
+      });
+      shadow(c, fx, g, 27, 0.2);
+    },
+    running: function (c, W, H, g, fx, t, b) {
+      var G = GAIT.running, v = G.S / G.T, s = t * v, z = b * v;
+      sky(c, W, H, g, '#c8102e', '#ffb36b'); disc(c, fx + 58, g - 104, 47, 'rgba(255,214,140,.55)'); disc(c, fx + 58, g - 104, 35, '#ffe3ae');
+      city(c, W, g - 14, 44, z * 0.05, 34, 74, '#ef6a4c', null, 3); city(c, W, g - 8, 62, z * 0.13, 22, 66, '#a50e28', '#ffc27a', 17);
+      c.fillStyle = '#8b0c22'; c.fillRect(0, g - 15, W, 13); tiles(W, 74, z * 0.55, function (x) { c.fillStyle = '#5e0716'; c.fillRect(x, g - 30, 4, 28); }); c.fillStyle = '#5e0716'; c.fillRect(0, g - 31, W, 4);
+      c.fillStyle = '#6f0a1c'; c.fillRect(0, g - 3, W, H); c.fillStyle = '#b3203a'; c.fillRect(0, g - 2, W, 15); c.fillStyle = 'rgba(255,255,255,.85)'; c.fillRect(0, g + 13, W, 2.4); c.fillRect(0, g + 32, W, 3);
+      tiles(W, 96, s, function (x) { c.fillStyle = 'rgba(255,255,255,.75)'; c.fillRect(x, g + 21, 34, 3); });
+      for (var i = 0; i < 7; i++) { var q = mod(rnd(i) * (W + 220) - z * (1.7 + rnd(i + 4)), W + 220) - 110; c.fillStyle = 'rgba(255,255,255,' + (0.2 + 0.25 * rnd(i + 7)) + ')'; c.fillRect(q, g - 26 - 120 * rnd(i + 2), 46 + 50 * rnd(i + 1), 2.2); }
+      for (i = 0; i < 2; i++) { var a = mod(t / G.T + i * 0.5 - G.d, 1), x = fx + G.off - G.S * G.d / 2 - G.S * a; if (a < 0.55) for (var j = 0; j < 3; j++) disc(c, x - 5 * j - 10 * a, g - 3 - 11 * a * (j + 0.6), (3 + 6 * a) * (1 - 0.2 * j), 'rgba(255,214,180,' + 0.75 * (1 - a / 0.55) + ')'); }
+      shadow(c, fx, g, 25, 0.24);
+    },
+    upstairs: function (c, W, H, g, fx, t, b) {
+      var G = GAIT.upstairs, z = b / G.T;
+      sky(c, W, H, g, '#1b4fd1', '#a9c8ff');
+      for (var i = 0; i < 4; i++) { var m = W + 110, n = 230; cloud(c, mod(rnd(i + 2) * m - z * 9 * (1 + i * 0.3), m) - 60, g - 190 + mod(rnd(i + 6) * n + z * 6 * (1 + i * 0.3), n), 0.65 + 0.35 * rnd(i), 'rgba(255,255,255,' + (0.3 + 0.12 * i) + ')'); }
+      city(c, W, g + 30, 56, z * 7, 70, 90, '#5c86ea', 'rgba(255,255,255,.55)', 5);
+      steps(c, W, H, g, fx, 'upstairs', t, { rail: '#dce7ff', body: '#12328f', tread: '#e6eeff', shade: '#3f66c9' });
+    },
+    downstairs: function (c, W, H, g, fx, t, b) {
+      sky(c, W, H, g - 40, '#19c2cf', '#d4f7f0'); disc(c, W * 0.8, g - 132, 21, '#fff6c2');
+      cloud(c, mod(W * 0.5 - b * 4, W + 90) - 60, g - 150, 0.8, 'rgba(255,255,255,.75)');
+      var y = g - 82; c.fillStyle = '#0c93a6'; c.fillRect(0, y, W, H);
+      for (var i = 0; i < 6; i++) tiles(W, 58 + i * 12, b * (5 + i * 4) + i * 31, function (x) { c.fillStyle = 'rgba(255,255,255,' + (0.22 + 0.04 * i) + ')'; c.fillRect(x, y + 7 + i * 13, 17 + i * 3, 2); });
+      var bx = mod(W * 0.72 + b * 5, W + 120) - 40, by = y + 5 + Math.sin(b * 1.6); c.save(); c.translate(bx, by); c.rotate(0.05 * Math.sin(b * 1.3));
+      c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(1, -40); c.lineTo(1, -5); c.lineTo(24, -5); c.closePath(); c.fill(); c.fillStyle = '#ff7a2f'; c.beginPath(); c.moveTo(-2, -34); c.lineTo(-2, -5); c.lineTo(-17, -5); c.closePath(); c.fill(); c.fillStyle = '#083f4a'; c.beginPath(); c.moveTo(-22, -2); c.lineTo(27, -2); c.lineTo(19, 8); c.lineTo(-15, 8); c.closePath(); c.fill(); c.restore();
+      bird(c, mod(W * 0.2 + b * 15, W + 100) - 40, g - 118 + 6 * Math.sin(b * 0.9), b * 0.6, '#083f4a'); bird(c, mod(W * 0.7 + b * 12, W + 100) - 40, g - 158 + 5 * Math.sin(b * 0.7 + 2), b * 0.5 + 0.4, '#083f4a');
+      steps(c, W, H, g, fx, 'downstairs', t, { rail: '#0b6d7c', body: '#e2f6f3', tread: '#ffffff', shade: '#a4d9d9' });
+    },
+    sitting: function (c, W, H, g, fx, t, b) {
+      c.fillStyle = '#ffc60a'; c.fillRect(0, 0, W, H);
+      // 窗
+      var wx = fx + 34, wy = g - 168; c.fillStyle = '#ffffff'; rr(c, wx - 5, wy - 5, 92, 82, 5); c.fill(); c.save(); rr(c, wx, wy, 82, 72, 3); c.clip(); c.fillStyle = '#7fd3f2'; c.fillRect(wx, wy, 82, 72); disc(c, wx + 62, wy + 18, 9, '#fff3b0');
+      cloud(c, wx + mod(b * 6, 140) - 45, wy + 40, 0.75, '#ffffff'); hills(c, wx + 90, wy + 72, wy + 74, 22, 24, wx, '#5fb36b'); c.restore(); c.fillStyle = '#ffffff'; c.fillRect(wx + 39, wy, 4, 72); c.fillRect(wx, wy + 34, 82, 4); c.fillRect(wx - 9, wy + 75, 100, 6);
+      // 落地灯
+      var lx = fx - 78, sw = 0.012 * Math.sin(b), G = c.createRadialGradient(lx, g - 128, 4, lx, g - 100, 96); G.addColorStop(0, 'rgba(255,255,255,.85)'); G.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = G; c.fillRect(lx - 100, g - 200, 200, 200);
+      c.save(); c.translate(lx, g); c.rotate(sw); c.fillStyle = '#5b3a00'; c.fillRect(-2, -122, 4, 122); c.beginPath(); c.ellipse(0, 0, 17, 4, 0, 0, TAU); c.fill(); c.fillStyle = '#e2571e'; c.beginPath(); c.moveTo(-13, -150); c.lineTo(13, -150); c.lineTo(23, -118); c.lineTo(-23, -118); c.closePath(); c.fill(); c.restore();
+      c.fillStyle = '#e39a00'; c.fillRect(0, g - 3, W, H); c.fillStyle = '#ffffff'; c.fillRect(0, g - 9, W, 6); tiles(W, 70, 20, function (x) { c.fillStyle = '#cf8900'; c.fillRect(x, g + 12, 40, 2); c.fillRect(x + 30, g + 27, 40, 2); });
+      c.fillStyle = '#e2571e'; c.beginPath(); c.ellipse(fx + 14, g + 5, 82, 8.5, 0, 0, TAU); c.fill(); c.fillStyle = '#ffe2b8'; c.beginPath(); c.ellipse(fx + 14, g + 4.4, 68, 6, 0, 0, TAU); c.fill();
+      // 椅子
+      c.strokeStyle = '#5b3a00'; c.lineWidth = 5; c.lineCap = 'round'; c.beginPath(); c.moveTo(fx - 30, g - 33); c.lineTo(fx - 36, g + 1); c.moveTo(fx + 12, g - 33); c.lineTo(fx + 17, g + 1); c.stroke();
+      c.fillStyle = '#0f7f86'; c.save(); c.translate(fx - 33, g - 34); c.rotate(-0.09); rr(c, -8, -62, 13, 66, 6); c.fill(); c.restore(); rr(c, fx - 41, g - 37, 62, 11, 5); c.fill(); c.fillStyle = '#19a3ab'; rr(c, fx - 35, g - 37, 54, 5, 2.5); c.fill();
+      // 猫
+      var kx = fx + 88, ty = Math.sin(b * 1.7), br = 1 + 0.025 * Math.sin(b * 1.9); c.strokeStyle = '#3a2a22'; c.lineWidth = 6; c.beginPath(); c.moveTo(kx + 19, g - 5); c.quadraticCurveTo(kx + 36, g - 4, kx + 33 + 3 * ty, g - 18 - 5 * ty); c.stroke();
+      c.fillStyle = '#3a2a22'; c.beginPath(); c.ellipse(kx, g - 9 * br, 22, 11 * br, 0, 0, TAU); c.fill(); disc(c, kx - 18, g - 12, 9, '#3a2a22'); c.beginPath(); c.moveTo(kx - 26, g - 16); c.lineTo(kx - 24, g - 26); c.lineTo(kx - 18, g - 20); c.lineTo(kx - 13, g - 26); c.lineTo(kx - 10, g - 15); c.closePath(); c.fill();
+      c.strokeStyle = '#ffd98a'; c.lineWidth = 1.4; c.beginPath(); c.arc(kx - 22, g - 12, 2, 0.2, 2.9); c.stroke(); c.beginPath(); c.arc(kx - 15, g - 12, 2, 0.2, 2.9); c.stroke();
+    },
+    standing: function (c, W, H, g, fx, t, b) {
+      sky(c, W, H, g, '#6a2bd9', '#d3a6ff');
+      for (var i = 0; i < 26; i++) { var a = 0.35 + 0.45 * Math.sin(b * (0.8 + rnd(i)) + i * 2); if (a > 0.05) disc(c, rnd(i) * W, g - 330 + 240 * rnd(i + 50), 0.9 + 1.1 * rnd(i + 9), 'rgba(255,255,255,' + a + ')'); }
+      disc(c, fx - W * 0.3, g - 128, 21, '#fff4d1'); disc(c, fx - W * 0.3 + 8, g - 133, 17, '#8f58e8');
+      city(c, W, g - 8, 48, 14, 34, 66, '#9560ee', 'rgba(255,240,190,.55)', 23); city(c, W, g - 6, 70, 40, 16, 40, '#4a16a8', '#ffd98a', 41);
+      // 路过的车
+      var cx = mod(b * 74, W + 620) - 130; if (cx < W + 70) { var cy = g - 5; var L = c.createLinearGradient(cx + 32, 0, cx + 128, 0); L.addColorStop(0, 'rgba(255,240,190,.6)'); L.addColorStop(1, 'rgba(255,240,190,0)'); c.fillStyle = L; c.beginPath(); c.moveTo(cx + 32, cy - 15); c.lineTo(cx + 128, cy - 28); c.lineTo(cx + 128, cy); c.closePath(); c.fill(); c.fillStyle = '#ff6fa5'; rr(c, cx - 38, cy - 23, 74, 17, 6); c.fill(); rr(c, cx - 22, cy - 37, 40, 20, 8); c.fill(); c.fillStyle = '#e9dcff'; rr(c, cx - 17, cy - 33, 14, 11, 3); c.fill(); rr(c, cx, cy - 33, 13, 11, 3); c.fill(); disc(c, cx - 21, cy - 5, 7, '#1d0a45'); disc(c, cx + 20, cy - 5, 7, '#1d0a45'); disc(c, cx + 34, cy - 16, 2.6, '#fff6cf'); }
+      c.fillStyle = '#34107a'; c.fillRect(0, g - 3, W, H); c.fillStyle = '#cbb0f5'; c.fillRect(0, g - 2, W, 11); c.fillStyle = '#9f7cdb'; c.fillRect(0, g + 9, W, 3); tiles(W, 84, 10, function (x) { c.fillStyle = 'rgba(255,255,255,.5)'; c.fillRect(x, g + 27, 40, 3); }); tiles(W, 44, 0, function (x) { c.fillStyle = '#9f7cdb'; c.fillRect(x, g - 2, 1.6, 11); });
+      // 站牌
+      var px = fx + 62; c.fillStyle = '#1d0a45'; c.fillRect(px - 2, g - 138, 4, 139); c.fillStyle = '#ffffff'; rr(c, px - 19, g - 156, 38, 38, 7); c.fill(); c.fillStyle = '#6a2bd9'; rr(c, px - 12, g - 149, 24, 19, 4); c.fill(); c.fillStyle = '#ffffff'; c.fillRect(px - 9, g - 146, 8, 7); c.fillRect(px + 1, g - 146, 8, 7); disc(c, px - 6, g - 128, 3, '#6a2bd9'); disc(c, px + 6, g - 128, 3, '#6a2bd9');
+      shadow(c, fx, g, 21, 0.24);
+    },
+    uncertain: function (c, W, H, g, fx, t, b) {
+      sky(c, W, H, g, '#565b62', '#a9aeb5'); hills(c, W, H, g - 16, 70, 105, 60, '#8b9097'); hills(c, W, H, g - 2, 46, 66, 10, '#747980');
+      for (var i = 0; i < 5; i++) { c.fillStyle = 'rgba(255,255,255,' + (0.1 + 0.03 * i) + ')'; var x = mod(rnd(i) * (W + 260) + b * (8 + 5 * i) * (i % 2 ? 1 : -1), W + 260) - 230; rr(c, x, g - 104 + 24 * i, 170 + 40 * rnd(i + 3), 15, 7.5); c.fill(); }
+      c.fillStyle = '#40444a'; c.fillRect(0, g - 2, W, H); c.fillStyle = '#c9ccd1'; c.fillRect(0, g - 2, W, 8);
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      for (i = 0; i < 3; i++) { var u = mod(b * 0.34 + i / 3, 1), a = Math.sin(Math.PI * u); c.save(); c.translate(fx + [44, -46, 66][i] + 5 * Math.sin(b + i * 2), g - 128 - 42 * u); c.rotate([0.2, -0.22, 0.1][i]); c.globalAlpha = a; c.fillStyle = '#ffffff'; c.font = '700 ' + [40, 30, 24][i] + 'px ui-rounded, -apple-system, "Segoe UI", sans-serif'; c.fillText('?', 0, 0); c.restore(); }
+      shadow(c, fx, g, 21, 0.24);
+    },
+    idle: function (c, W, H, g, fx, t, b) {
+      sky(c, W, H, g, '#3c4149', '#8b929c'); city(c, W, g - 4, 58, 20, 26, 60, '#6d747e', null, 11); c.fillStyle = '#2a2e34'; c.fillRect(0, g - 2, W, H); c.fillStyle = '#c9ccd1'; c.fillRect(0, g - 2, W, 8);
+      for (var i = 0; i < 3; i++) { var u = mod(b * 0.8 + i / 3, 1); c.strokeStyle = 'rgba(255,255,255,' + 0.55 * (1 - u) + ')'; c.lineWidth = 2.5; c.beginPath(); c.arc(fx + 2, g - 62, 16 + 74 * u, 0, TAU); c.stroke(); }
+      shadow(c, fx, g, 21, 0.24);
+    }
+  };
+  var LED = { walking: '#35ff78', running: '#ff4a4a', upstairs: '#5a9bff', downstairs: '#49fff0', sitting: '#ffdf3d', standing: '#c86bff' };
+
+  // ---------- 舞台：一块 canvas 上播放一个动作，切换时姿势渐变、场景从人物处展开 ----------
+  function Stage(cv, opt) { this.cv = cv; this.c = cv.getContext('2d'); this.o = opt || {}; this.k = null; this.prev = null; this.at = -9; this.P = null; this.from = null; this.act = null; this.hold = null; this.fx = null; this.fx0 = null; }
+  Stage.prototype.set = function (k, now) {
+    var sc = SCENE[k] ? k : 'uncertain'; this.hold = null;
+    if (sc === this.k && this.act === sc) return;
+    this.prev = sc === this.k ? null : this.k; this.k = this.act = sc; this.from = this.P; this.fx0 = this.fx; this.at = now;
+  };
+  Stage.prototype.cheer = function (now) {   // 走到站稳的那一刻停下来，再庆祝
+    var g = GAIT[this.k]; this.hold = g ? g.T * (Math.ceil(now / g.T - g.d / 2) + g.d / 2) : now;
+  };
+  Stage.prototype.draw = function (now) {
+    if (!this.k) return;
+    var cv = this.cv, c = this.c, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+    var r = Math.min(this.o.dpr || 2, window.devicePixelRatio || 1), pw = Math.round(w * r), ph = Math.round(h * r);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    var fig = clamp(h * (this.o.frac || 0.46), 30, this.o.max || 330), z = fig / 168, W = w / z, H = h / z, g = H - (this.o.foot || 40) / z;
+    var wide = w / h > 1.35, back;
+    function mid(k) { return W * (!wide ? 0.5 : k === 'downstairs' ? 0.29 : 0.66); }   // 宽屏时让开文字
+    if (this.hold !== null && now >= this.hold && this.act === this.k) { this.act = this.k === 'sitting' ? 'sitcheer' : 'cheer'; this.from = this.P; this.fx0 = this.fx; this.prev = null; this.at = now; }
+    var fx = mid(this.k), st = this.hold !== null && GAIT[this.k] ? Math.min(now, this.hold) : now, u = still ? 1 : clamp((now - this.at) / 0.6, 0, 1);
+    back = still ? 3 : st;
+    c.setTransform(r * z, 0, 0, r * z, 0, 0); c.globalAlpha = 1;
+    if (this.prev && u < 1) {
+      c.save(); SCENE[this.prev](c, W, H, g, mid(this.prev), now, still ? 3 : now); c.restore();
+      c.save(); c.beginPath(); c.arc(fx, g - 70, ease(u) * Math.sqrt(W * W + H * H), 0, TAU); c.clip(); SCENE[this.k](c, W, H, g, fx, st, back); c.restore();
+    } else { c.save(); SCENE[this.k](c, W, H, g, fx, st, back); c.restore(); }
+    var q = pose(this.act, now); if (this.act === 'cheer') q.hy += lift0(this.k);
+    var v = this.from ? ease((now - this.at) / 0.45) : 1; this.P = v < 1 ? mix(this.from, q, v) : q;
+    var step = this.act === 'cheer' ? lift0(this.k) : 0, to = fx + (step ? 9 : 0); this.fx = this.fx0 === null || v >= 1 ? to : this.fx0 + (to - this.fx0) * v;
+    person(c, this.P, this.fx, g, { t: now, k: this.act, led: LED[this.k], book: this.act === 'sitting' ? clamp(v * 3 - 2, 0, 1) : 0 });
+  };
+  return { Stage: Stage, still: still, _: { GAIT: GAIT, STEP: STEP, pose: pose, footAt: footAt, phase: phase, TH: TH, SH: SH, AH: AH, BALL: BALL, HEEL: HEEL } };
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+
+  // ---------- 和板子程序 Nano33_HAR_Inference.ino 里一致 ----------
+  var SERVICE_UUID = '6e5a0101-8c1f-4b6a-9d3e-2f1a7c0b5e10';
+  var RESULT_UUID  = '6e5a0102-8c1f-4b6a-9d3e-2f1a7c0b5e10';
+
+  // ---------- 实测参数 ----------
+  var COUNTDOWN = 5;      // 倒计时，用来放好手机
+  var SETTLE = 3;         // 开始动作后先不计分：模型看最近 2 秒，再加约 0.6 秒平滑
+  var RUN = 60;           // 计分时长
+  var MIN_RUN = 10;       // 提前停止时，至少计分这么久才给结果
+  var SPAN = 60;          // 时间条显示的秒数
+  var KEY = 'n33_live_tests_v1', LKEY = 'n33_live_lang';
+
+  // ---------- 三种语言 ----------
+  var TXT = {
+    zh: {
+      tag: 'zh-CN', title: 'Nano33 动作识别', sep: '、',
+      act: { walking: '走路', running: '跑步', upstairs: '上楼', downstairs: '下楼', sitting: '坐着', standing: '站着', uncertain: '不确定' },
+      h1: '连接板子，看它认出你在做什么', tip: '打开板子的电源开关，戴在采集数据时的同一个位置，再点连接，选 Nano33-HAR。',
+      nobt: '这个浏览器连不了蓝牙。在 iPhone 上用 Bluefy 打开本页，在电脑上用 Chrome 或 Edge 打开。',
+      connect: '连接板子', connecting: '正在连接', drop: '断开', wait: '等待结果', re: '正在重连', reN: function (n) { return '第 ' + n + ' 次尝试'; },
+      conf: '置信度', rate: function (n) { return '每秒 ' + n + ' 个结果'; }, norate: '没有收到结果',
+      ago60: '60 秒前', ago30: '30 秒前', nowt: '现在', strip: '最近 60 秒的动作',
+      h2: '实测准确率', intro: '选一个动作，倒计时后连续做 1 分钟，页面会算出认对的比例。',
+      test: '实测', testA: function (a) { return '实测' + a; }, show: function (a) { return '看' + a + '的动画'; }, cum: function (x) { return '累计 ' + x; },
+      tested: function (r, s) { return '实测 ' + r + ' 次，共 ' + s + ' 秒。'; }, taken: function (l) { return '认成了' + l + '。'; }, allok: '全部认对。', unsure: function (x) { return '累计“不确定” ' + x; },
+      copy: '复制实测结果', wipe: '全部清零', wipe2: '再点一次，清除全部',
+      ready: function (a) { return '准备：' + a; }, readySub: '放好手机，屏幕不要锁', s: '秒',
+      go: function (k, a) { return '开始' + a; }, keep: function (k, a) { return '继续' + a; }, settle: function (n) { return n + ' 秒后开始计分'; },
+      seen: function (a) { return '现在认出的是：' + a; }, sofar: function (p) { return '目前认对 ' + p; }, none: '还没有收到识别结果',
+      hold: '长按停止', cancel: '取消', done: function (a, s) { return a + '，实测 ' + s + ' 秒'; }, got: function (c, n) { return '认对 ' + c + ' 个，共 ' + n + ' 个结果。'; },
+      few: '收到的结果偏少，蓝牙信号可能不好。', save: '保存', nosave: '不保存', stopped: '已停止。', short: function (n) { return '计分不足 ' + n + ' 秒，没有结果。'; },
+      lost: '蓝牙断开，提前结束。', eConn: '没有连上。确认板子已开机、没有被别的手机或电脑连着，然后再试一次。', eLost: '连接断开，重连没有成功。检查板子的电源和电量，再点连接。',
+      copied: '已复制实测结果', nocopy: '复制失败，可以截图保存', nores: '还没有实测结果', cleared: '累计时间和实测结果已清零', dim: '这个浏览器不能保持屏幕常亮。请在 iPhone 设置里把自动锁定设为“永不”。',
+      head: ['动作', '正确率', '次数', '秒数', '结果数', '认错'], no: '无'
+    },
+    en: {
+      tag: 'en', title: 'Nano33 activity recognition', sep: ', ',
+      act: { walking: 'Walking', running: 'Running', upstairs: 'Going upstairs', downstairs: 'Going downstairs', sitting: 'Sitting', standing: 'Standing', uncertain: 'Not sure' },
+      h1: 'Connect the board and watch it recognise what you do', tip: 'Switch the board on, wear it where you wore it when recording the data, then connect and choose Nano33-HAR.',
+      nobt: 'This browser can’t use Bluetooth. On an iPhone, open this page in Bluefy. On a computer, use Chrome or Edge.',
+      connect: 'Connect board', connecting: 'Connecting', drop: 'Disconnect', wait: 'Waiting for results', re: 'Reconnecting', reN: function (n) { return 'Attempt ' + n; },
+      conf: 'confidence', rate: function (n) { return n + ' results per second'; }, norate: 'No results arriving',
+      ago60: '60 s ago', ago30: '30 s ago', nowt: 'Now', strip: 'Activity over the last 60 seconds',
+      h2: 'Real-world accuracy', intro: 'Pick an activity. After a countdown, keep doing it for 1 minute and the page works out how often the board was right.',
+      test: 'Test', testA: function (a) { return 'Test: ' + a; }, show: function (a) { return 'Show animation: ' + a; }, cum: function (x) { return 'Total ' + x; },
+      tested: function (r, s) { return (r === 1 ? '1 test' : r + ' tests') + ', ' + s + ' s. '; }, taken: function (l) { return 'Mistaken for: ' + l + '.'; }, allok: 'All correct.', unsure: function (x) { return '“Not sure” in total ' + x; },
+      copy: 'Copy test results', wipe: 'Clear all', wipe2: 'Tap again to clear',
+      ready: function (a) { return 'Get ready: ' + a; }, readySub: 'Put the phone away without locking it', s: 's',
+      go: function (k, a) { return { walking: 'Start walking', running: 'Start running', upstairs: 'Go up the stairs', downstairs: 'Go down the stairs', sitting: 'Stay seated', standing: 'Stand still' }[k] || a; },
+      keep: function (k, a) { return { walking: 'Keep walking', running: 'Keep running', upstairs: 'Keep going up', downstairs: 'Keep going down', sitting: 'Stay seated', standing: 'Keep standing' }[k] || a; },
+      settle: function (n) { return 'Scoring starts in ' + n + ' s'; },
+      seen: function (a) { return 'The board says: ' + a; }, sofar: function (p) { return p + ' correct so far'; }, none: 'No results received yet',
+      hold: 'Hold to stop', cancel: 'Cancel', done: function (a, s) { return a + ', ' + s + ' s test'; }, got: function (c, n) { return c + ' of ' + n + ' results correct.'; },
+      few: 'Fewer results than usual. The Bluetooth signal may be weak.', save: 'Save', nosave: 'Discard', stopped: 'Test stopped. ', short: function (n) { return 'Less than ' + n + ' s were scored, so there is no result.'; },
+      lost: 'Bluetooth dropped, so the test ended early. ', eConn: 'Couldn’t connect. Check that the board is on and not connected to another phone or computer, then try again.', eLost: 'The connection dropped and couldn’t be restored. Check the board’s power and battery, then connect again.',
+      copied: 'Test results copied', nocopy: 'Copying failed. Take a screenshot instead.', nores: 'No test results yet', cleared: 'Totals and test results cleared', dim: 'This browser can’t keep the screen on. Set Auto-Lock to Never in the iPhone settings.',
+      head: ['Activity', 'Accuracy', 'Tests', 'Seconds', 'Results', 'Mistaken for'], no: 'none'
+    },
+    es: {
+      tag: 'es', title: 'Reconocimiento de actividad con Nano33', sep: ', ',
+      act: { walking: 'Caminando', running: 'Corriendo', upstairs: 'Subiendo escaleras', downstairs: 'Bajando escaleras', sitting: 'Sentado', standing: 'De pie', uncertain: 'Sin determinar' },
+      h1: 'Conecta la placa y mira cómo reconoce lo que haces', tip: 'Enciende la placa, póntela en el mismo sitio que al grabar los datos, pulsa conectar y elige Nano33-HAR.',
+      nobt: 'Este navegador no puede usar Bluetooth. En el iPhone, abre esta página con Bluefy. En el ordenador, con Chrome o Edge.',
+      connect: 'Conectar placa', connecting: 'Conectando', drop: 'Desconectar', wait: 'Esperando resultados', re: 'Reconectando', reN: function (n) { return 'Intento ' + n; },
+      conf: 'confianza', rate: function (n) { return n + ' resultados por segundo'; }, norate: 'No llegan resultados',
+      ago60: 'Hace 60 s', ago30: 'Hace 30 s', nowt: 'Ahora', strip: 'Actividad de los últimos 60 segundos',
+      h2: 'Precisión en uso real', intro: 'Elige una actividad. Tras la cuenta atrás, hazla durante 1 minuto y la página calculará cuántas veces acierta la placa.',
+      test: 'Probar', testA: function (a) { return 'Probar: ' + a; }, show: function (a) { return 'Ver animación: ' + a; }, cum: function (x) { return 'Total ' + x; },
+      tested: function (r, s) { return (r === 1 ? '1 prueba' : r + ' pruebas') + ', ' + s + ' s. '; }, taken: function (l) { return 'Confundido con: ' + l + '.'; }, allok: 'Todo correcto.', unsure: function (x) { return '«Sin determinar» en total ' + x; },
+      copy: 'Copiar resultados', wipe: 'Borrar todo', wipe2: 'Pulsa otra vez para borrar',
+      ready: function (a) { return 'Prepárate: ' + a; }, readySub: 'Guarda el móvil sin bloquearlo', s: 's',
+      go: function (k, a) { return { walking: 'Empieza a caminar', running: 'Empieza a correr', upstairs: 'Sube las escaleras', downstairs: 'Baja las escaleras', sitting: 'Quédate sentado', standing: 'Quédate de pie' }[k] || a; },
+      keep: function (k, a) { return { walking: 'Sigue caminando', running: 'Sigue corriendo', upstairs: 'Sigue subiendo', downstairs: 'Sigue bajando', sitting: 'Sigue sentado', standing: 'Sigue de pie' }[k] || a; },
+      settle: function (n) { return 'Empieza a contar en ' + n + ' s'; },
+      seen: function (a) { return 'La placa dice: ' + a; }, sofar: function (p) { return p + ' de aciertos hasta ahora'; }, none: 'Todavía no llegan resultados',
+      hold: 'Mantén pulsado para parar', cancel: 'Cancelar', done: function (a, s) { return a + ', prueba de ' + s + ' s'; }, got: function (c, n) { return c + ' de ' + n + ' resultados correctos.'; },
+      few: 'Han llegado menos resultados de lo normal. La señal Bluetooth puede ser débil.', save: 'Guardar', nosave: 'Descartar', stopped: 'Prueba detenida. ', short: function (n) { return 'Se han contado menos de ' + n + ' s, así que no hay resultado.'; },
+      lost: 'Se ha cortado el Bluetooth y la prueba ha terminado antes. ', eConn: 'No se ha podido conectar. Comprueba que la placa está encendida y que no está conectada a otro móvil u ordenador, y vuelve a intentarlo.', eLost: 'Se ha perdido la conexión y no se ha podido recuperar. Comprueba la alimentación y la batería de la placa y vuelve a conectar.',
+      copied: 'Resultados copiados', nocopy: 'No se ha podido copiar. Haz una captura de pantalla.', nores: 'Todavía no hay resultados de prueba', cleared: 'Tiempos y resultados borrados', dim: 'Este navegador no puede mantener la pantalla encendida. Pon el bloqueo automático en «Nunca» en los ajustes del iPhone.',
+      head: ['Actividad', 'Precisión', 'Pruebas', 'Segundos', 'Resultados', 'Confundido con'], no: 'nada'
+    }
+  };
+  var lang = 'zh';
+  (function () {
+    var s = null; try { s = localStorage.getItem(LKEY); } catch (e) { }
+    if (TXT[s]) { lang = s; return; }
+    var l = (navigator.language || 'zh').slice(0, 2).toLowerCase(); lang = TXT[l] ? l : 'en';
+  })();
+  function T(k) { var v = TXT[lang][k]; return typeof v === 'function' ? v.apply(null, Array.prototype.slice.call(arguments, 1)) : v; }
+
+  var ACT = {
+    walking:    { bg: '#0f7f37', ink: '#ffffff' },
+    running:    { bg: '#c8102e', ink: '#ffffff' },
+    upstairs:   { bg: '#1b4fd1', ink: '#ffffff' },
+    downstairs: { bg: '#19c2cf', ink: '#000000' },
+    sitting:    { bg: '#ffc60a', ink: '#000000' },
+    standing:   { bg: '#6a2bd9', ink: '#ffffff' },
+    uncertain:  { bg: '#565b62', ink: '#ffffff' },
+    idle:       { bg: '#3c4149', ink: '#ffffff' }
+  };
+  var ORDER = ['walking', 'running', 'upstairs', 'downstairs', 'sitting', 'standing'];
+
+  function $(id) { return document.getElementById(id); }
+  function nm(k) { return TXT[lang].act[k] || k; }
+  function act(label) {
+    if (!ACT[label]) {       // 模型里有新标签时也能显示
+      var h = 0; for (var i = 0; i < label.length; i++) h = (h * 31 + label.charCodeAt(i)) % 360;
+      ACT[label] = { bg: 'hsl(' + h + ',60%,32%)', ink: '#ffffff' };
+      ORDER.push(label); buildRows();
+    }
+    return ACT[label];
+  }
+  function mmss(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + s % 60; }
+  function clock() { return performance.now() / 1000; }
+  var toastT = null;
+  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('show'); }, 1800 + m.length * 45); }
+
+  // ---------- 状态 ----------
+  var device = null, connected = false, wanted = false, connecting = false, tryN = 0, errKey = null, errMore = '';
+  var events = [], totals = {}, lastT = null, recent = [];
+  var saved = {};         // label -> { n, sec, runs, counts:{} }
+  var test = null;
+
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { } }
+
+  // ---------- 屏幕常亮 ----------
+  var lock = null, told = false;
+  function cantStay() { if (!told) { told = true; toast(T('dim')); } }
+  function stayAwake() {
+    if (!navigator.wakeLock) { cantStay(); return; }
+    if (lock || document.hidden) return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      lock = l; l.addEventListener('release', function () { lock = null; });
+    }).catch(cantStay);
+  }
+  function letSleep() { if (lock) { try { lock.release(); } catch (e) { } lock = null; } }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && connected) stayAwake(); });
+
+  // ---------- 提示音 ----------
+  var ac = null;
+  function sound() {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';   // 支持的话，静音模式下也能响
+      if (!ac) { var C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
+      if (ac && ac.state === 'suspended') ac.resume();
+    } catch (e) { }
+  }
+  function beep(f, d, at) {
+    if (!ac) return;
+    try {
+      var t = ac.currentTime + (at || 0), o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+    } catch (e) { }
+  }
+
+  // ---------- 蓝牙 ----------
+  function fail(k, more) { errKey = k; errMore = more || ''; showErr(); }
+  function showErr() { $('err').textContent = errKey ? T(errKey) + (errMore ? ' (' + errMore + ')' : '') : ''; $('err').hidden = !errKey; $('startTip').hidden = !!errKey; }
+  function subscribe() {
+    return device.gatt.connect()
+      .then(function (s) { return s.getPrimaryService(SERVICE_UUID); })
+      .then(function (s) { return s.getCharacteristic(RESULT_UUID); })
+      .then(function (ch) {
+        ch.removeEventListener('characteristicvaluechanged', onNotify);
+        ch.addEventListener('characteristicvaluechanged', onNotify);
+        return ch.startNotifications();
+      })
+      .then(function () { connected = true; tryN = 0; lastT = null; recent = []; stayAwake(); ui(); });
+  }
+  function connect() {
+    if (connecting) return;
+    connecting = true; fail(null); sound(); connectBtn();
+    navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE_UUID] }] })
+      .then(function (d) {
+        if (device !== d) { device = d; d.addEventListener('gattserverdisconnected', onDrop); }
+        wanted = true;
+        return subscribe();
+      })
+      .catch(function (e) {
+        wanted = false;
+        if (e && (e.name === 'NotFoundError' || e.name === 'AbortError')) return;   // 自己取消了选择
+        fail('eConn', e && e.message ? e.message : String(e));
+      })
+      .then(function () { connecting = false; connectBtn(); });
+  }
+  function connectBtn() { $('connect').disabled = connecting || !navigator.bluetooth; $('connect').textContent = T(connecting ? 'connecting' : 'connect'); }
+  function onDrop() {
+    connected = false; lastT = null;
+    if (test && test.phase !== 'done') endTest('lost');
+    if (wanted) retry(1); else ui();
+  }
+  function retry(n) {
+    if (!wanted || connected) return;
+    if (n > 10) { wanted = false; tryN = 0; ui(); fail('eLost'); letSleep(); window.scrollTo(0, 0); return; }
+    tryN = n; ui();
+    subscribe().catch(function () { setTimeout(function () { retry(n + 1); }, 2000); });
+  }
+  function leave() {
+    wanted = false; connected = false; tryN = 0; letSleep();
+    try { device.gatt.disconnect(); } catch (e) { }
+    ui();
+  }
+  function onNotify(e) {
+    var dv = e.target.value, s = '';
+    for (var i = 0; i < dv.byteLength; i++) s += String.fromCharCode(dv.getUint8(i));
+    var k = s.lastIndexOf(':'); if (k <= 0) return;
+    var label = s.slice(0, k).replace(/[^\w \-]/g, '').trim(), pct = parseInt(s.slice(k + 1), 10);
+    if (!label || isNaN(pct) || label === 'starting') return;
+    result(label, Math.max(0, Math.min(100, pct)), Date.now());
+  }
+
+  // ---------- 动画舞台 ----------
+  var hero = new Anim.Stage($('scene'), { foot: 40 }), tStage = null;
+  var heroSeen = true, shown = null, lastPct = 0;
+  function paint(el, k) { el.style.setProperty('--bg', act(k).bg); el.style.setProperty('--fg', act(k).ink); }
+  function scene(k) {
+    if (k !== 'idle') act(k);
+    hero.set(k, clock()); paint($('now'), k); document.querySelector('meta[name=theme-color]').content = ACT[k].bg;
+  }
+  if (window.IntersectionObserver) new IntersectionObserver(function (e) { heroSeen = e[e.length - 1].isIntersecting; }).observe($('now'));
+
+  // 没有连接时，开始画面轮流演示各个动作；点列表里的小图可以直接看某一个
+  var demoI = 0, demoAt = -99;
+  function demo(k) { demoI = ORDER.indexOf(k); demoAt = clock() + 5; scene(k); $('now').scrollIntoView({ behavior: 'smooth' }); }
+  function demoTick(t) { if (t - demoAt < 3.6) return; if (demoAt > -99) demoI = (demoI + 1) % 6; demoAt = t; scene(ORDER[demoI]); }
+
+  function fit(st, room, max) {      // 按文字下面剩下的空间决定人物大小，变化时平滑过渡
+    var f = Math.max(0.16, Math.min(max, room / 1.24)); st.o.frac = st.o.frac ? st.o.frac + (f - st.o.frac) * 0.12 : f;
+  }
+  function frame(ms) {
+    requestAnimationFrame(frame);
+    if (document.hidden) return;
+    var t = ms / 1000;
+    if (test) {
+      var H = $('test').clientHeight, y = $('tBtns').offsetTop;
+      tStage.o.foot = H - y + 16; fit(tStage, (y - 16 - $('tNote').offsetTop - $('tNote').offsetHeight) / H, 0.34); tStage.draw(t); return;
+    }
+    if (!connected && !wanted) demoTick(t);
+    if (heroSeen) {
+      var box = $('now'), h = box.clientHeight, low = $(connected || wanted ? 'link' : 'connect').getBoundingClientRect().bottom - box.getBoundingClientRect().top;
+      if (box.clientWidth / h > 1.35) low = Math.min(low, h * 0.5);
+      fit(hero, (h - 40 - low) / h, 0.44); hero.draw(t);
+    }
+    if (connected && shown && rows[shown]) rows[shown].st.draw(t);
+  }
+
+  // ---------- 每个识别结果 ----------
+  function result(label, pct, t) {
+    act(label); lastPct = pct;
+    if (shown !== label) { shown = label; scene(label); names(); hot(); }
+    $('meter').firstElementChild.style.width = pct + '%';
+    $('conf').firstChild.textContent = pct + '%';
+    if (lastT !== null) totals[label] = (totals[label] || 0) + Math.min(1, (t - lastT) / 1000);
+    lastT = t;
+    events.push({ t: t, label: label });
+    while (events.length && events[0].t < t - (SPAN + 2) * 1000) events.shift();
+    recent.push(t);
+    if (test && test.phase === 'run') {
+      test.counts[label] = (test.counts[label] || 0) + 1; test.n++;
+      $('tSub').textContent = T('seen', nm(label));
+    }
+  }
+  function names() {
+    var on = connected && shown !== null;
+    $('name').textContent = on ? nm(shown) : T(connected ? 'wait' : 're');
+    $('label').textContent = on ? (lang === 'en' ? '' : shown) : (connected ? '' : T('reN', tryN));
+    $('conf').innerHTML = on ? '<b>' + lastPct + '%</b>' : ''; if (on) $('conf').appendChild(document.createTextNode(T('conf')));
+    if (!on) { $('meter').firstElementChild.style.width = '0'; $('link').textContent = ''; }
+  }
+
+  // ---------- 时间条 ----------
+  var cv = $('strip'), cx = cv.getContext('2d');
+  function strip() {
+    var r = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    cx.clearRect(0, 0, w, h);
+    var now = Date.now(), t0 = now - SPAN * 1000;
+    for (var i = 0; i < events.length; i++) {
+      var end = Math.min(i + 1 < events.length ? events[i + 1].t : now, events[i].t + 1000);
+      if (end < t0) continue;
+      var x0 = Math.floor((Math.max(events[i].t, t0) - t0) / (SPAN * 1000) * w), x1 = Math.ceil((end - t0) / (SPAN * 1000) * w);
+      cx.fillStyle = act(events[i].label).bg; cx.fillRect(x0, 0, x1 - x0, h);
+    }
+  }
+
+  // ---------- 列表 ----------
+  var rows = {}, STILL = { walking: 20.3, running: 20.08, upstairs: 20.5, downstairs: 20.25, sitting: 21, standing: 21 }, was = null;
+  function buildRows() {
+    var box = $('acts'); box.textContent = ''; rows = {}; was = null;
+    ORDER.forEach(function (k) {
+      var d = document.createElement('div'); d.className = 'act';
+      d.innerHTML = '<button class="pic"><canvas></canvas></button><div><div class="nm"></div><div class="tm num"></div></div>' +
+        '<div class="sc num big"></div><button class="go"></button><div class="why num"></div>';
+      box.appendChild(d);
+      var o = rows[k] = { el: d, pic: d.querySelector('.pic'), nm: d.querySelector('.nm'), tm: d.querySelector('.tm'), sc: d.querySelector('.sc'), why: d.querySelector('.why'), go: d.querySelector('.go') };
+      o.go.onclick = function () { startTest(k); };
+      o.pic.onclick = function () { demo(k); };
+      o.st = new Anim.Stage(d.querySelector('canvas'), { frac: /stairs$/.test(k) ? 0.68 : 0.8, foot: 6, dpr: 3 }); o.st.set(k, -9); o.st.draw(STILL[k] || 21);
+    });
+    fillRows();
+  }
+  function hot() {            // 当前动作那一行高亮，小图也动起来
+    var k = connected && rows[shown] ? shown : null; if (k === was) return;
+    if (was && rows[was]) { rows[was].el.classList.remove('hot'); rows[was].st.draw(STILL[was] || 21); }
+    if (k) rows[k].el.classList.add('hot');
+    was = k;
+  }
+  function rate(k, r) { return (r.counts[k] || 0) / r.n * 100; }
+  function pc(x) { return (x > 0 && x < 1 ? '<1' : x < 100 && x > 99 ? '99' : Math.round(x)) + '%'; }
+  function wrong(k, r) {
+    return Object.keys(r.counts).filter(function (l) { return l !== k; })
+      .sort(function (a, b) { return r.counts[b] - r.counts[a]; })
+      .map(function (l) { return nm(l) + ' ' + pc(r.counts[l] / r.n * 100); });
+  }
+  function put(el, s) { if (el.textContent !== s) el.textContent = s; }
+  function fillRows() {
+    ORDER.forEach(function (k) {
+      var o = rows[k], r = saved[k], has = r && r.n, w = has ? wrong(k, r) : [];
+      put(o.nm, nm(k)); put(o.tm, T('cum', mmss(totals[k] || 0))); put(o.go, T('test'));
+      o.go.setAttribute('aria-label', T('testA', nm(k))); o.pic.setAttribute('aria-label', T('show', nm(k)));
+      o.go.disabled = !connected; o.pic.disabled = connected || wanted;
+      put(o.sc, has ? pc(rate(k, r)) : '');
+      put(o.why, has ? T('tested', r.runs, Math.round(r.sec)) + (w.length ? T('taken', w.join(T('sep'))) : T('allok')) : '');
+    });
+    var u = totals.uncertain || 0;
+    put($('unsure'), u >= 1 ? T('unsure', mmss(u)) : '');
+  }
+
+  // ---------- 实测 ----------
+  function big(v, unit) { $('tBig').innerHTML = v + '<small>' + unit + '</small>'; }
+  function bar(p) { $('tMeter').firstElementChild.style.width = p + '%'; }
+  function startTest(k) {
+    if (!connected || test) return;
+    sound();
+    test = { k: k, phase: 'cd', t0: Date.now(), counts: {}, n: 0, sec: 0, beat: COUNTDOWN };
+    paint($('test'), k); $('test').classList.add('show'); document.body.style.overflow = 'hidden';
+    tStage = new Anim.Stage($('tScene'), {}); tStage.set(k, -9);
+    $('tTop').textContent = T('ready', nm(k)); $('tSub').textContent = T('readySub');
+    big(COUNTDOWN, T('s')); bar(0); $('tNote').textContent = '';
+    buttons([[T('cancel'), closeTest, 'quiet']]);
+    beep(660, 0.08);
+    test.timer = setInterval(tick, 100);
+  }
+  function tick() {
+    var s = (Date.now() - test.t0) / 1000, k = test.k;
+    if (test.phase === 'cd') {
+      var left = Math.ceil(COUNTDOWN - s);
+      if (left > 0) { if (left !== test.beat) { test.beat = left; beep(660, 0.08); big(left, T('s')); } return; }
+      test.phase = 'settle'; test.t0 = Date.now(); beep(1046, 0.35);
+      $('tTop').textContent = T('go', k, nm(k)); $('tSub').textContent = T('settle', SETTLE);
+      big(RUN, T('s'));
+      buttons([[T('hold'), null, 'quiet']]);
+      return;
+    }
+    if (test.phase === 'settle') {
+      if (s < SETTLE) return;
+      test.phase = 'run'; test.t0 = Date.now(); $('tTop').textContent = T('keep', k, nm(k)); $('tSub').textContent = '';
+      return;
+    }
+    if (test.phase === 'run') {
+      test.sec = Math.min(RUN, s);
+      big(Math.max(0, Math.ceil(RUN - s)), T('s')); bar(test.sec / RUN * 100);
+      $('tNote').textContent = test.n ? T('sofar', pc(rate(k, test))) : T('none');
+      if (s >= RUN) endTest('');
+    }
+  }
+  function endTest(why) {
+    if (!test) return;
+    clearInterval(test.timer);
+    if (test.phase !== 'run' || test.sec < MIN_RUN || !test.n) {
+      closeTest(); toast(T(why || 'stopped') + T('short', MIN_RUN)); return;
+    }
+    test.phase = 'done'; beep(880, 0.15); beep(880, 0.15, 0.25);
+    var k = test.k, w = wrong(k, test), few = test.n < test.sec * 3, p = rate(k, test);     // 正常每秒约 5 个
+    $('tTop').textContent = T('done', nm(k), Math.round(test.sec));
+    $('tSub').textContent = why ? T(why) : '';
+    big(pc(p).replace('%', ''), '%'); bar(p);
+    $('tNote').textContent = T('got', test.counts[k] || 0, test.n) + (w.length ? '\n' + T('taken', w.join(T('sep'))) : '') + (few ? '\n' + T('few') : '');
+    if (p >= 80) tStage.cheer(clock());       // 认对 80% 以上，小人庆祝一下
+    buttons([[T('nosave'), closeTest, 'quiet'], [T('save'), saveTest]]);
+  }
+  function saveTest() {
+    var r = saved[test.k] || { n: 0, sec: 0, runs: 0, counts: {} };
+    r.n += test.n; r.sec += test.sec; r.runs++;
+    Object.keys(test.counts).forEach(function (l) { r.counts[l] = (r.counts[l] || 0) + test.counts[l]; });
+    saved[test.k] = r; persist(); closeTest();
+  }
+  function closeTest() { if (test) clearInterval(test.timer); test = null; $('test').classList.remove('show'); document.body.style.overflow = ''; fillRows(); }
+
+  function buttons(list) {
+    var box = $('tBtns'); box.textContent = '';
+    list.forEach(function (it) {
+      var b = document.createElement('button'); b.innerHTML = '<i></i><span></span>'; b.lastChild.textContent = it[0]; b.className = it[2] || '';
+      if (it[1]) b.onclick = it[1]; else hold(b);
+      box.appendChild(b);
+    });
+  }
+  function hold(b) {       // 长按 0.8 秒才停止，避免在口袋里误触
+    var t = null, fill = b.firstChild;
+    function up() { clearTimeout(t); t = null; fill.style.transition = 'none'; fill.style.width = '0'; }
+    b.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); fill.style.transition = 'width .8s linear'; fill.style.width = '100%';
+      t = setTimeout(function () { endTest(''); }, 800);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (n) { b.addEventListener(n, up); });
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  }
+
+  // ---------- 复制和清零 ----------
+  $('copy').onclick = function () {
+    var got = ORDER.filter(function (k) { return saved[k] && saved[k].n; });
+    if (!got.length) { toast(T('nores')); return; }
+    var txt = T('head').join('\t') + '\n' + got.map(function (k) {
+      var r = saved[k], p = rate(k, r).toFixed(1); if (lang === 'es') p = p.replace('.', ',');
+      return [nm(k) + (lang === 'zh' ? ' ' + k : ''), p + '%', r.runs, Math.round(r.sec), r.n, wrong(k, r).join(T('sep')) || T('no')].join('\t');
+    }).join('\n');
+    function old() {
+      var a = document.createElement('textarea'); a.value = txt; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a);
+      a.focus(); a.setSelectionRange(0, txt.length); var ok = false; try { ok = document.execCommand('copy'); } catch (e) { } a.remove();
+      toast(T(ok ? 'copied' : 'nocopy'));
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { toast(T('copied')); }, old); else old();
+  };
+  var arm = null;
+  $('wipe').onclick = function () {
+    var b = $('wipe');
+    if (!arm) { b.textContent = T('wipe2'); arm = setTimeout(function () { arm = null; b.textContent = T('wipe'); }, 3000); return; }
+    clearTimeout(arm); arm = null; b.textContent = T('wipe');
+    totals = {}; saved = {}; persist(); fillRows(); toast(T('cleared'));
+  };
+
+  // ---------- 界面 ----------
+  function link() {
+    if (!connected) return;
+    var now = Date.now(); recent = recent.filter(function (t) { return t > now - 3000; });
+    put($('link'), recent.length ? T('rate', (recent.length / 3).toFixed(0)) : T('norate'));
+  }
+  function ui() {
+    var on = connected || wanted;
+    document.body.className = on ? 'on' : 'off';
+    if (!connected || lastT === null) { shown = null; if (on) scene('idle'); else demoAt = clock() - 9; }
+    names(); fillRows(); hot();
+  }
+  function applyLang() {
+    document.documentElement.lang = T('tag'); document.title = T('title');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (e) { e.textContent = T(e.getAttribute('data-t')); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-lang]'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)); });
+    $('startTip').textContent = T(navigator.bluetooth ? 'tip' : 'nobt'); $('wipe').textContent = T('wipe'); cv.setAttribute('aria-label', T('strip'));
+    connectBtn(); showErr(); names(); link(); fillRows();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-lang]'), function (b) {
+    b.onclick = function () { lang = b.getAttribute('data-lang'); try { localStorage.setItem(LKEY, lang); } catch (e) { } applyLang(); };
+  });
+  setInterval(function () { if (!document.hidden && !test) strip(); }, 100);
+  setInterval(function () { link(); if (!test) fillRows(); }, 1000);
+
+  $('connect').onclick = connect;
+  $('drop').onclick = leave;
+  buildRows(); applyLang(); ui();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
